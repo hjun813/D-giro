@@ -9,7 +9,7 @@ interface AuthModalProps {
   initialMode?: 'login' | 'register';
   supabaseConfigured: boolean;
   onClose: () => void;
-  onSuccess: () => void;
+  onSuccess: (mode: 'login' | 'register') => void;
 }
 
 export default function AuthModal({
@@ -45,7 +45,7 @@ export default function AuthModal({
           setMessage({ type: 'error', text: '이메일 또는 비밀번호를 확인해 주세요.' });
           return;
         }
-        onSuccess();
+        onSuccess('login');
         onClose();
       } else {
         const { data, error } = await supabase.auth.signUp({
@@ -58,7 +58,7 @@ export default function AuthModal({
           return;
         }
         if (data.session) {
-          onSuccess();
+          onSuccess('register');
           onClose();
         } else {
           setMessage({ type: 'info', text: '인증 메일을 보냈어요. 메일함에서 인증을 완료한 뒤 로그인해 주세요.' });
@@ -121,7 +121,12 @@ export default function AuthModal({
           )}
 
           <button type="submit" className="btn btn-primary btn-block" disabled={loading || !supabaseConfigured}>
-            {loading ? '처리 중...' : mode === 'login' ? '로그인' : '회원가입'}
+            {loading ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                <span>{mode === 'login' ? '로그인 중...' : '가입 처리 중...'}</span>
+              </>
+            ) : mode === 'login' ? '로그인' : '회원가입'}
           </button>
         </form>
 

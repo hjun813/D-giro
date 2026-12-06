@@ -350,6 +350,9 @@ export default function ShareTab({
 
   const readyCount = queue.filter((q) => q.status === 'ready').length;
   const publishedCount = queue.filter((q) => q.status === 'published').length;
+  const inProgressCount = queue.filter((q) => q.status === 'parsing' || q.status === 'uploading').length;
+  const finishedCount = queue.filter((q) => q.status !== 'parsing' && q.status !== 'uploading').length;
+  const progressPercent = queue.length > 0 ? Math.round((finishedCount / queue.length) * 100) : 0;
   const blockedCount = queue.filter((q) => q.status === 'pii_blocked' || q.status === 'unreadable' || q.status === 'error').length;
   const expectedPoints = readyCount * POINTS_CONFIG.uploadReward;
 
@@ -377,7 +380,12 @@ export default function ShareTab({
             disabled={submitting || testActionBusy}
             onClick={handleRunRealSampleUpload}
           >
-            {submitting ? '실제 파싱·등록 중...' : '예시 PDF 10건 올리기'}
+            {submitting ? (
+              <>
+                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                <span>실제 파싱·등록 중...</span>
+              </>
+            ) : '예시 PDF 10건 올리기'}
           </button>
           <button
             type="button"
@@ -385,7 +393,12 @@ export default function ShareTab({
             disabled={submitting || testActionBusy || (!hasTestSamples && queue.length === 0)}
             onClick={handleDeleteSamplesClick}
           >
-            예시 PDF 삭제하기
+            {testActionBusy ? (
+              <>
+                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                <span>삭제 중...</span>
+              </>
+            ) : '예시 PDF 삭제하기'}
           </button>
         </div>
       </section>
@@ -431,6 +444,21 @@ export default function ShareTab({
 
       {queue.length > 0 && (
         <section className="card-panel queue-panel">
+          {(inProgressCount > 0 || submitting) && (
+            <div className="upload-progress-wrap" role="status" aria-live="polite">
+              <div className="upload-progress-head">
+                <span className="upload-progress-label">
+                  <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                  <span>등기 PDF 처리 중 ({finishedCount} / {queue.length}건 완료)</span>
+                </span>
+                <strong>{progressPercent}%</strong>
+              </div>
+              <div className="progress-track">
+                <div className="progress-fill" style={{ width: `${Math.max(8, progressPercent)}%` }} />
+              </div>
+            </div>
+          )}
+
           <div className="queue-header">
             <div className="queue-stats">
               <span>전체 <strong>{queue.length}</strong>건</span>
