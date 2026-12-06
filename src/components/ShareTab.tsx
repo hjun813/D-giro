@@ -1,7 +1,12 @@
 'use client';
 
-import { useRef, useState } from 'react';
-import { formatKstDateTime, type RegistryDocumentItem, type RegistryProperty } from '@/lib/demo-catalog';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  formatKstDateTime,
+  REAL_SAMPLE_FILES,
+  type RegistryDocumentItem,
+  type RegistryProperty,
+} from '@/lib/demo-catalog';
 import { POINTS_CONFIG } from '@/lib/points-config';
 import type { ParsedRegistryDocument } from '@/lib/registry-parser';
 
@@ -17,273 +22,306 @@ export interface UploadQueueItem {
 interface ShareTabProps {
   isLoggedIn: boolean;
   supabaseConfigured: boolean;
+  hasTestSamples: boolean;
+  testActionBusy: boolean;
+  autoRunTestCounter: number;
   onRequireLogin: () => void;
   onDocumentsPublished: (items: Array<{ property: RegistryProperty; document: RegistryDocumentItem; points: number }>) => void;
+  onDeleteTestSamples: () => Promise<void>;
   onToast: (message: string) => void;
 }
-
-const DEMO_SAMPLE_FILES = [
-  { url: '/samples/gangnam-stn-base.pdf', name: '강남대로396_1201호_등기부등본.pdf' },
-  { url: '/samples/officetel-301-new.pdf', name: '서울역_오피스텔_301호_최신등본.pdf' },
-  { url: '/samples/unit-new.pdf', name: '세종대로_집합건물_최신등본.pdf' },
-];
 
 export default function ShareTab({
   isLoggedIn,
   supabaseConfigured,
+  hasTestSamples,
+  testActionBusy,
+  autoRunTestCounter,
   onRequireLogin,
   onDocumentsPublished,
+  onDeleteTestSamples,
   onToast,
 }: ShareTabProps) {
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lastAutoRunRef = useRef(0);
 
-  async function analyzeFiles(files: File[]) {
-    const pdfFiles = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
-    if (pdfFiles.length === 0) {
-      onToast('PDF 파일만 업로드할 수 있어요.');
-      return;
-    }
+  const analyzeFiles = useCallback(
+    async (files: File[]): Promise<UploadQueueItem[]> => {
+      const pdfFiles = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+      if (pdfFiles.length === 0) {
+        onToast('PDF 파일만 업로드할 수 있어요.');
+        return [];
+      }
 
-    const newItems: UploadQueueItem[] = pdfFiles.map((file, idx) => ({
-      localId: `${Date.now()}-${idx}-${file.name}`,
-      file,
-      status: 'parsing',
-      message: 'PDF 텍스트 및 개인정보 검사 중...',
-    }));
+      const newItems: UploadQueueItem[] = pdfFiles.map((file, idx) => ({
+        localId: `${Date.now()}-${idx}-${file.name}`,
+        file,
+        status: 'parsing',
+        message: 'PDF 텍스트 및 개인정보 검사 중...',
+      }));
 
-    setQueue((prev) => [...newItems, ...prev]);
+      setQueue((prev) => [...newItems, ...prev]);
 
-    // 4건씩 병렬 파싱 (수십~200건 대량 업로드 대응)
-    const concurrency = 4;
-    let cursor = 0;
+      const analyzedResults: UploadQueueItem[] = [...newItems];
+      const concurrency = 4;
+      let cursor = 0;
 
-    async function worker() {
-      while (cursor < newItems.length) {
-        const item = newItems[cursor++];
-        try {
-          const form = new FormData();
-          form.append('file', item.file);
-          const res = await fetch('/api/documents/parse', { method: 'POST', body: form });
-          const data = await res.json();
+      async function worker() {
+        while (cursor < newItems.length) {
+          const index = cursor++;
+          const item = newItems[index];
+          try {
+            const form = new FormData();
+            form.append('file', item.file);
+            const res = await fetch('/api/documents/parse', { method: 'POST', body: form });
+            const data = await res.json();
 
-          if (!res.ok) {
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? { ...q, status: 'unreadable', message: data?.message || '텍스트를 읽지 못했어요.' }
-                  : q,
-              ),
-            );
-            continue;
+            if (!res.ok) {
+              const updated: UploadQueueItem = {
+                ...item,
+                status: 'unreadable',
+                message: data?.message || '텍스트를 읽지 못했어요.',
+              };
+              analyzedResults[index] = updated;
+              setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
+              continue;
+            }
+
+            const parsed: ParsedRegistryDocument = data.parsed;
+            if (parsed.exposedRrnCount > 0) {
+              const updated: UploadQueueItem = {
+                ...item,
+                status: 'pii_blocked',
+                parsed,
+                message: `주민등록번호 13자리 노출(${parsed.exposedRrnCount}건) — 미공개 발급 PDF만 공유 가능`,
+              };
+              analyzedResults[index] = updated;
+              setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
+              continue;
+            }
+
+            if (!parsed.registryUniqueNo && !parsed.address) {
+              const updated: UploadQueueItem = {
+                ...item,
+                status: 'unreadable',
+                parsed,
+                message: '고유번호·주소를 찾지 못했어요.',
+              };
+              analyzedResults[index] = updated;
+              setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
+              continue;
+            }
+
+            const updated: UploadQueueItem = {
+              ...item,
+              status: 'ready',
+              parsed,
+              message: '개인정보 안전 확인 완료 · 공유 가능',
+            };
+            analyzedResults[index] = updated;
+            setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
+          } catch {
+            const updated: UploadQueueItem = {
+              ...item,
+              status: 'error',
+              message: '분석 중 오류가 발생했어요.',
+            };
+            analyzedResults[index] = updated;
+            setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
           }
+        }
+      }
 
-          const parsed: ParsedRegistryDocument = data.parsed;
-          if (parsed.exposedRrnCount > 0) {
+      await Promise.all(Array.from({ length: Math.min(concurrency, newItems.length) }, () => worker()));
+      return analyzedResults;
+    },
+    [onToast],
+  );
+
+  const publishItems = useCallback(
+    async (readyItems: UploadQueueItem[]) => {
+      if (readyItems.length === 0) return;
+
+      if (supabaseConfigured && !isLoggedIn) {
+        onRequireLogin();
+        return;
+      }
+
+      setSubmitting(true);
+      const publishedBatch: Array<{ property: RegistryProperty; document: RegistryDocumentItem; points: number }> = [];
+
+      for (const item of readyItems) {
+        setQueue((prev) =>
+          prev.map((q) => (q.localId === item.localId ? { ...q, status: 'uploading', message: '공유 등록 중...' } : q)),
+        );
+
+        const parsed = item.parsed!;
+        const fallbackUniqueNo = parsed.registryUniqueNo || `DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
+        const propertyId = `iros:${fallbackUniqueNo}`;
+
+        if (supabaseConfigured && isLoggedIn) {
+          try {
+            const form = new FormData();
+            form.append('file', item.file);
+            form.append('propertyId', propertyId);
+            const res = await fetch('/api/documents', { method: 'POST', body: form });
+            const data = await res.json();
+
+            if (res.ok && data.status === 'published') {
+              const prop: RegistryProperty = {
+                id: data.propertyId,
+                registryUniqueNo: parsed.registryUniqueNo || fallbackUniqueNo,
+                address: parsed.address || '주소 미확인',
+                buildingName: parsed.buildingName || item.file.name.replace(/\.pdf$/i, ''),
+                unitName: parsed.unitName || '',
+                propertyType: parsed.propertyType,
+                areaText: parsed.areaText || '',
+                structure: parsed.structure || '',
+              };
+              const doc: RegistryDocumentItem = {
+                id: data.document.id,
+                propertyId: data.propertyId,
+                issuedAt: data.document.issued_at || new Date().toISOString(),
+                createdAt: data.document.created_at || new Date().toISOString(),
+                ownerMasked: data.document.owner_masked || parsed.ownerMasked,
+                ownershipCause: data.document.ownership_cause || parsed.ownershipCause,
+                mortgageAmount: data.document.mortgage_amount ?? parsed.mortgageAmount,
+                creditor: data.document.creditor || parsed.creditor,
+                rankLabel: data.document.rank_label || parsed.rankLabel,
+                riskFlags: parsed.riskFlags || [],
+                pdfUrl: URL.createObjectURL(item.file),
+                originalFilename: item.file.name,
+                source: 'supabase',
+                uploadedByMe: true,
+              };
+              const points = Number(data.pointsAwarded ?? POINTS_CONFIG.uploadReward);
+              publishedBatch.push({ property: prop, document: doc, points });
+              setQueue((prev) =>
+                prev.map((q) =>
+                  q.localId === item.localId
+                    ? { ...q, status: 'published', pointsAwarded: points, message: `공유 완료 (+${points}${POINTS_CONFIG.unit})` }
+                    : q,
+                ),
+              );
+            } else if (data.status === 'duplicate') {
+              setQueue((prev) =>
+                prev.map((q) =>
+                  q.localId === item.localId
+                    ? { ...q, status: 'duplicate', pointsAwarded: 0, message: '이미 공유된 동일 파일 (포인트 미지급)' }
+                    : q,
+                ),
+              );
+            } else {
+              setQueue((prev) =>
+                prev.map((q) =>
+                  q.localId === item.localId
+                    ? { ...q, status: 'error', message: data.message || '등록에 실패했어요.' }
+                    : q,
+                ),
+              );
+            }
+          } catch {
             setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? {
-                      ...q,
-                      status: 'pii_blocked',
-                      parsed,
-                      message: `주민등록번호 13자리 노출(${parsed.exposedRrnCount}건) — 미공개 발급 PDF만 공유 가능`,
-                    }
-                  : q,
-              ),
+              prev.map((q) => (q.localId === item.localId ? { ...q, status: 'error', message: '네트워크 오류가 발생했어요.' } : q)),
             );
-            continue;
           }
-
-          if (!parsed.registryUniqueNo && !parsed.address) {
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? { ...q, status: 'unreadable', parsed, message: '고유번호·주소를 찾지 못했어요.' }
-                  : q,
-              ),
-            );
-            continue;
-          }
-
+        } else {
+          const prop: RegistryProperty = {
+            id: propertyId,
+            registryUniqueNo: fallbackUniqueNo,
+            address: parsed.address || '주소 미확인',
+            buildingName: parsed.buildingName || item.file.name.replace(/\.pdf$/i, ''),
+            unitName: parsed.unitName || '',
+            propertyType: parsed.propertyType,
+            areaText: parsed.areaText || '',
+            structure: parsed.structure || '',
+          };
+          const doc: RegistryDocumentItem = {
+            id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            propertyId,
+            issuedAt: parsed.issuedAt || new Date().toISOString(),
+            createdAt: new Date().toISOString(),
+            ownerMasked: parsed.ownerMasked || '소유자 미확인',
+            ownershipCause: parsed.ownershipCause || '',
+            mortgageAmount: parsed.mortgageAmount,
+            creditor: parsed.creditor || '',
+            rankLabel: parsed.rankLabel || '',
+            riskFlags: parsed.riskFlags || [],
+            pdfUrl: URL.createObjectURL(item.file),
+            originalFilename: item.file.name,
+            source: 'local',
+            uploadedByMe: true,
+          };
+          const points = POINTS_CONFIG.uploadReward;
+          publishedBatch.push({ property: prop, document: doc, points });
           setQueue((prev) =>
             prev.map((q) =>
               q.localId === item.localId
-                ? {
-                    ...q,
-                    status: 'ready',
-                    parsed,
-                    message: '개인정보 안전 확인 완료 · 공유 가능',
-                  }
-                : q,
-            ),
-          );
-        } catch {
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.localId === item.localId
-                ? { ...q, status: 'error', message: '분석 중 오류가 발생했어요.' }
+                ? { ...q, status: 'published', pointsAwarded: points, message: `로컬 등록 완료 (+${points}${POINTS_CONFIG.unit})` }
                 : q,
             ),
           );
         }
       }
-    }
 
-    await Promise.all(Array.from({ length: Math.min(concurrency, newItems.length) }, () => worker()));
-  }
-
-  async function loadDemoSampleBatch() {
-    const loaded: File[] = [];
-    for (const sample of DEMO_SAMPLE_FILES) {
-      try {
-        const res = await fetch(sample.url);
-        if (!res.ok) continue;
-        const blob = await res.blob();
-        loaded.push(new File([blob], sample.name, { type: 'application/pdf' }));
-      } catch {
-        // ignore
+      if (publishedBatch.length > 0) {
+        onDocumentsPublished(publishedBatch);
       }
-    }
-    if (loaded.length > 0) {
-      await analyzeFiles(loaded);
-      onToast(`체험용 등기 PDF ${loaded.length}건을 불러왔어요.`);
-    }
-  }
+      setSubmitting(false);
+    },
+    [isLoggedIn, supabaseConfigured, onRequireLogin, onDocumentsPublished],
+  );
 
-  async function handlePublishAll() {
-    const readyItems = queue.filter((q) => q.status === 'ready');
-    if (readyItems.length === 0) return;
-
+  /** 실제 등기부 양식 예시 PDF 10건을 fetch해 실제 파싱·등록 파이프라인에 그대로 투입 */
+  const handleRunRealSampleUpload = useCallback(async () => {
     if (supabaseConfigured && !isLoggedIn) {
       onRequireLogin();
+      onToast('예시 PDF 10건을 실제 등록하려면 먼저 로그인해 주세요.');
       return;
     }
 
     setSubmitting(true);
-    const publishedBatch: Array<{ property: RegistryProperty; document: RegistryDocumentItem; points: number }> = [];
-
-    for (const item of readyItems) {
-      setQueue((prev) =>
-        prev.map((q) => (q.localId === item.localId ? { ...q, status: 'uploading', message: '공유 등록 중...' } : q)),
-      );
-
-      const parsed = item.parsed!;
-      const fallbackUniqueNo = parsed.registryUniqueNo || `DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
-      const propertyId = `iros:${fallbackUniqueNo}`;
-
-      if (supabaseConfigured && isLoggedIn) {
-        try {
-          const form = new FormData();
-          form.append('file', item.file);
-          form.append('propertyId', propertyId);
-          const res = await fetch('/api/documents', { method: 'POST', body: form });
-          const data = await res.json();
-
-          if (res.ok && data.status === 'published') {
-            const prop: RegistryProperty = {
-              id: data.propertyId,
-              registryUniqueNo: parsed.registryUniqueNo || fallbackUniqueNo,
-              address: parsed.address || '주소 미확인',
-              buildingName: parsed.buildingName || item.file.name.replace(/\.pdf$/i, ''),
-              unitName: parsed.unitName || '',
-              propertyType: parsed.propertyType,
-              areaText: parsed.areaText || '',
-              structure: parsed.structure || '',
-            };
-            const doc: RegistryDocumentItem = {
-              id: data.document.id,
-              propertyId: data.propertyId,
-              issuedAt: data.document.issued_at || new Date().toISOString(),
-              createdAt: data.document.created_at || new Date().toISOString(),
-              ownerMasked: data.document.owner_masked || parsed.ownerMasked,
-              ownershipCause: data.document.ownership_cause || parsed.ownershipCause,
-              mortgageAmount: data.document.mortgage_amount ?? parsed.mortgageAmount,
-              creditor: data.document.creditor || parsed.creditor,
-              rankLabel: data.document.rank_label || parsed.rankLabel,
-              riskFlags: parsed.riskFlags || [],
-              pdfUrl: URL.createObjectURL(item.file),
-              originalFilename: item.file.name,
-              source: 'supabase',
-              uploadedByMe: true,
-            };
-            const points = Number(data.pointsAwarded ?? POINTS_CONFIG.uploadReward);
-            publishedBatch.push({ property: prop, document: doc, points });
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? { ...q, status: 'published', pointsAwarded: points, message: `공유 완료 (+${points}${POINTS_CONFIG.unit})` }
-                  : q,
-              ),
-            );
-          } else if (data.status === 'duplicate') {
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? { ...q, status: 'duplicate', pointsAwarded: 0, message: '이미 공유된 동일 파일 (포인트 미지급)' }
-                  : q,
-              ),
-            );
-          } else {
-            setQueue((prev) =>
-              prev.map((q) =>
-                q.localId === item.localId
-                  ? { ...q, status: 'error', message: data.message || '등록에 실패했어요.' }
-                  : q,
-              ),
-            );
-          }
-        } catch {
-          setQueue((prev) =>
-            prev.map((q) => (q.localId === item.localId ? { ...q, status: 'error', message: '네트워크 오류가 발생했어요.' } : q)),
-          );
-        }
-      } else {
-        // 체험 모드: 브라우저 세션에 즉시 반영 + PDF 뷰어 바로 열람 가능
-        const prop: RegistryProperty = {
-          id: propertyId,
-          registryUniqueNo: fallbackUniqueNo,
-          address: parsed.address || '주소 미확인',
-          buildingName: parsed.buildingName || item.file.name.replace(/\.pdf$/i, ''),
-          unitName: parsed.unitName || '',
-          propertyType: parsed.propertyType,
-          areaText: parsed.areaText || '',
-          structure: parsed.structure || '',
-        };
-        const doc: RegistryDocumentItem = {
-          id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-          propertyId,
-          issuedAt: parsed.issuedAt || new Date().toISOString(),
-          createdAt: new Date().toISOString(),
-          ownerMasked: parsed.ownerMasked || '소유자 미확인',
-          ownershipCause: parsed.ownershipCause || '',
-          mortgageAmount: parsed.mortgageAmount,
-          creditor: parsed.creditor || '',
-          rankLabel: parsed.rankLabel || '',
-          riskFlags: parsed.riskFlags || [],
-          pdfUrl: URL.createObjectURL(item.file),
-          originalFilename: item.file.name,
-          source: 'demo',
-          uploadedByMe: true,
-        };
-        const points = POINTS_CONFIG.uploadReward;
-        publishedBatch.push({ property: prop, document: doc, points });
-        setQueue((prev) =>
-          prev.map((q) =>
-            q.localId === item.localId
-              ? { ...q, status: 'published', pointsAwarded: points, message: `체험 공유 완료 (+${points}${POINTS_CONFIG.unit})` }
-              : q,
-          ),
-        );
+    try {
+      const files: File[] = [];
+      for (const sample of REAL_SAMPLE_FILES) {
+        const res = await fetch(sample.url);
+        if (!res.ok) continue;
+        const blob = await res.blob();
+        files.push(new File([blob], sample.name, { type: 'application/pdf' }));
       }
-    }
+      if (files.length === 0) {
+        onToast('예시 PDF 파일을 불러오지 못했어요.');
+        setSubmitting(false);
+        return;
+      }
 
-    if (publishedBatch.length > 0) {
-      onDocumentsPublished(publishedBatch);
+      onToast(`실제 등기 양식 PDF ${files.length}건을 파싱·등록 파이프라인에 투입합니다...`);
+      const analyzed = await analyzeFiles(files);
+      const ready = analyzed.filter((item) => item.status === 'ready');
+      await publishItems(ready);
+    } finally {
+      setSubmitting(false);
     }
-    setSubmitting(false);
+  }, [supabaseConfigured, isLoggedIn, onRequireLogin, onToast, analyzeFiles, publishItems]);
+
+  useEffect(() => {
+    if (autoRunTestCounter > 0 && autoRunTestCounter !== lastAutoRunRef.current) {
+      lastAutoRunRef.current = autoRunTestCounter;
+      void handleRunRealSampleUpload();
+    }
+  }, [autoRunTestCounter, handleRunRealSampleUpload]);
+
+  async function handlePublishAll() {
+    const readyItems = queue.filter((q) => q.status === 'ready');
+    await publishItems(readyItems);
+  }
+
+  async function handleDeleteSamplesClick() {
+    await onDeleteTestSamples();
+    setQueue([]);
   }
 
   const readyCount = queue.filter((q) => q.status === 'ready').length;
@@ -301,9 +339,31 @@ export default function ShareTab({
             <strong>+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}</strong>를 적립해 드립니다.
           </p>
         </div>
-        <button type="button" className="btn btn-soft btn-sm" onClick={loadDemoSampleBatch}>
-          체험용 샘플 PDF 3건 불러오기
-        </button>
+      </section>
+
+      <section className="test-bar" aria-label="실제 등록 기능 테스트 도구">
+        <div className="test-bar-info">
+          <span className="badge badge-neutral">실제 등록 테스트</span>
+          <span>대법원 등기사항전부증명서 양식의 예시 PDF 10건을 실제 파싱·등록 파이프라인으로 올려서 검증합니다.</span>
+        </div>
+        <div className="test-bar-actions">
+          <button
+            type="button"
+            className="btn btn-soft btn-sm"
+            disabled={submitting || testActionBusy}
+            onClick={handleRunRealSampleUpload}
+          >
+            {submitting ? '실제 파싱·등록 중...' : '예시 PDF 10건 올리기'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={submitting || testActionBusy || (!hasTestSamples && queue.length === 0)}
+            onClick={handleDeleteSamplesClick}
+          >
+            예시 PDF 삭제하기
+          </button>
+        </div>
       </section>
 
       <div
@@ -377,9 +437,10 @@ export default function ShareTab({
                 <tr>
                   <th>파일명</th>
                   <th>식별된 부동산 / 고유번호</th>
+                  <th>소유자 / 근저당</th>
                   <th>발급일시</th>
                   <th>검증 상태</th>
-                  <th className="align-right">예상 적립</th>
+                  <th className="align-right">적립</th>
                 </tr>
               </thead>
               <tbody>
@@ -387,10 +448,18 @@ export default function ShareTab({
                   <tr key={item.localId}>
                     <td className="cell-strong">{item.file.name}</td>
                     <td>
-                      <div>{item.parsed?.address || item.parsed?.buildingName || '-'}</div>
+                      <div>{item.parsed?.buildingName || item.parsed?.address || '-'} {item.parsed?.unitName || ''}</div>
                       {item.parsed?.registryUniqueNo && (
                         <small className="cell-sub">{item.parsed.registryUniqueNo}</small>
                       )}
+                    </td>
+                    <td>
+                      <div>{item.parsed?.ownerMasked || '-'}</div>
+                      {item.parsed?.mortgageAmount ? (
+                        <small className="cell-sub">채권최고액 {(item.parsed.mortgageAmount / 10000).toLocaleString('ko-KR')}만원</small>
+                      ) : item.parsed ? (
+                        <small className="cell-sub">근저당 없음</small>
+                      ) : null}
                     </td>
                     <td>{item.parsed?.issuedAt ? formatKstDateTime(item.parsed.issuedAt) : '-'}</td>
                     <td>

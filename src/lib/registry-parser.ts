@@ -84,14 +84,20 @@ function parseAddressHeader(text: string): {
   const unitName = hoMatch ? hoMatch[1] : '';
   const dongName = dongMatch ? (dongMatch[1] || dongMatch[2] || '') : '';
 
+  const buildingTokenMatch = rawLine.match(/\b\d+(?:-\d+)?\s+([가-힣A-Za-z0-9]+?)(?=\s+제?\s*[가-힣A-Za-z0-9]+동|\s+제?\s*\d+층|\s+제?\s*\d+호|$)/);
+  const complexName = buildingTokenMatch?.[1] || '';
+
   const address = rawLine
-    .replace(/\s*제?\s*\d+동/g, '')
+    .replace(/\s*제?\s*[가-힣A-Za-z0-9]+동(?=\s|$)/g, (m) => (/[가-힣]+동$/.test(m) && !/^제/.test(m.trim()) && !/^\d+동$/.test(m.trim()) ? m : ''))
     .replace(/\s*제?\s*\d+층/g, '')
     .replace(/\s*제?\s*\d{1,4}(?:-\d+)?호/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
-  const buildingName = dongName || (address ? address.split(' ').slice(-2).join(' ') : '등기 대상');
+  const buildingName =
+    complexName && dongName
+      ? `${complexName} ${dongName}`
+      : complexName || dongName || (address ? address.split(' ').slice(-2).join(' ') : '등기 대상');
   return { propertyType, address, buildingName, unitName };
 }
 
@@ -115,7 +121,7 @@ function parseGapgu(text: string): { ownerMasked: string; ownershipCause: string
     : text;
 
   let maskedCount = 0;
-  const ownerMatches = [...gapSection.matchAll(/소유자\s+([가-힣A-Za-z0-9()㈜.\s]{2,28}?)(?=\s+\d{6}[-\s]?[\d*]{7}|\s+지분|\s+[가-힣]+(?:특별시|광역시|도|시|군|구)|\n|\r|$)/g)];
+  const ownerMatches = [...gapSection.matchAll(/소유자\s+([가-힣A-Za-z0-9()㈜.\s]{2,28}?)(?=\s+\d{6}[-\s]?[\d*]{7}|\s+지분|\s+(?:서울특별시|부산광역시|대구광역시|인천광역시|광주광역시|대전광역시|울산광역시|세종특별자치시|경기도|강원도|강원특별자치도|충청북도|충청남도|전라북도|전북특별자치도|전라남도|경상북도|경상남도|제주특별자치도)|\n|\r|$)/g)];
   const rawOwner = ownerMatches.at(-1)?.[1]?.trim() || '';
   const { name: ownerMasked, masked } = maskOwnerName(rawOwner);
   if (masked) maskedCount += 1;

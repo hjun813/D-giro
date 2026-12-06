@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEMO_DOCUMENTS,
-  DEMO_PROPERTIES,
+  isTestSamplePropertyId,
   type AlertItem,
   type PointLedgerItem,
   type RegistryDocumentItem,
@@ -14,7 +13,7 @@ import { POINTS_CONFIG } from '@/lib/points-config';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import ActivityTab from './ActivityTab';
 import AuthModal from './AuthModal';
-import PdfViewerModal from './PdfViewerModal';
+import PropertyDetailModal from './PropertyDetailModal';
 import SearchTab from './SearchTab';
 import ShareTab from './ShareTab';
 import WatchlistTab from './WatchlistTab';
@@ -40,9 +39,11 @@ export default function DeunggiroApp({
   const [user, setUser] = useState<UserInfo | null>(null);
   const [authModal, setAuthModal] = useState<'login' | 'register' | null>(initialAuthModal);
 
-  const [properties, setProperties] = useState<RegistryProperty[]>(DEMO_PROPERTIES);
-  const [documents, setDocuments] = useState<RegistryDocumentItem[]>(DEMO_DOCUMENTS);
+  const [properties, setProperties] = useState<RegistryProperty[]>([]);
+  const [documents, setDocuments] = useState<RegistryDocumentItem[]>([]);
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const [testActionBusy, setTestActionBusy] = useState(false);
+  const [autoRunTestCounter, setAutoRunTestCounter] = useState(0);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [pointLedger, setPointLedger] = useState<PointLedgerItem[]>([
     {
@@ -56,15 +57,9 @@ export default function DeunggiroApp({
   const [viewedDocIds, setViewedDocIds] = useState<string[]>([]);
   const [checkRound, setCheckRound] = useState(0);
 
-  // PDF viewer modal state
-  const [pdfModal, setPdfModal] = useState<{
-    open: boolean;
-    property: RegistryProperty | null;
-    document: RegistryDocumentItem | null;
-    url: string | null;
-    loading: boolean;
-    error: string | null;
-  }>({ open: false, property: null, document: null, url: null, loading: false, error: null });
+  // Property detail modal state
+  const [detailPropertyId, setDetailPropertyId] = useState<string | null>(null);
+  const [openingDocId, setOpeningDocId] = useState<string | null>(null);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -148,21 +143,8 @@ export default function DeunggiroApp({
           uploadedByMe: Boolean(d.uploaded_by_me),
         }));
 
-        setProperties((prev) => {
-          const map = new Map<string, RegistryProperty>();
-          for (const p of DEMO_PROPERTIES) map.set(p.id, p);
-          for (const p of prev) map.set(p.id, p);
-          for (const p of dbProps) map.set(p.id, p);
-          return Array.from(map.values());
-        });
-
-        setDocuments((prev) => {
-          const map = new Map<string, RegistryDocumentItem>();
-          for (const d of DEMO_DOCUMENTS) map.set(d.id, d);
-          for (const d of prev) map.set(d.id, d);
-          for (const d of dbDocs) map.set(d.id, d);
-          return Array.from(map.values());
-        });
+        setProperties(dbProps);
+        setDocuments(dbDocs);
       }
 
       if (configured && sessionData?.user) {
@@ -237,36 +219,54 @@ export default function DeunggiroApp({
     [],
   );
 
-  async function handleOpenPdf(property: RegistryProperty, doc: RegistryDocumentItem) {
-    setPdfModal({ open: true, property, document: doc, url: null, loading: true, error: null });
+  const detailProperty = useMemo(
+    () => (detailPropertyId ? properties.find((p) => p.id === detailPropertyId) || null : null),
+    [detailPropertyId, properties],
+  );
 
+  const detailDocuments = useMemo(
+    () => (detailPropertyId ? documents.filter((d) => d.propertyId === detailPropertyId) : []),
+    [detailPropertyId, documents],
+  );
+
+  async function handleOpenPdfNewWindow(property: RegistryProperty, doc: RegistryDocumentItem) {
     const alreadyViewed = viewedDocIds.includes(doc.id);
 
     if (doc.source === 'supabase' && doc.pdfUrl?.startsWith('/api/documents/')) {
+      const popup = window.open('about:blank', '_blank');
+      setOpeningDocId(doc.id);
       try {
         const res = await fetch(doc.pdfUrl, { cache: 'no-store' });
         const data = await res.json();
-        if (!res.ok) {
-          setPdfModal((prev) => ({
-            ...prev,
-            loading: false,
-            error: data?.message || 'PDF를 열람할 수 없어요.',
-          }));
+        if (!res.ok || !data?.url) {
+          popup?.close();
+          showToast(data?.message || 'PDF를 열람할 수 없어요.');
           return;
         }
-        setPdfModal((prev) => ({ ...prev, loading: false, url: data.url }));
+        if (popup) {
+          popup.location.href = data.url;
+        } else {
+          window.open(data.url, '_blank', 'noopener,noreferrer');
+        }
         if (!doc.uploadedByMe && !alreadyViewed) {
           setViewedDocIds((prev) => [...prev, doc.id]);
           addLocalLedger(-POINTS_CONFIG.viewCost, 'document_view', `${property.buildingName} PDF 열람`, doc.id);
         }
       } catch {
-        setPdfModal((prev) => ({ ...prev, loading: false, error: 'PDF 열람 링크를 불러오지 못했어요.' }));
+        popup?.close();
+        showToast('PDF 열람 링크를 불러오지 못했어요.');
+      } finally {
+        setOpeningDocId(null);
       }
       return;
     }
 
-    // Demo or local blob PDF
-    setPdfModal((prev) => ({ ...prev, loading: false, url: doc.pdfUrl }));
+    if (!doc.pdfUrl) {
+      showToast('열람할 PDF 파일이 없어요.');
+      return;
+    }
+
+    window.open(doc.pdfUrl, '_blank', 'noopener,noreferrer');
     if (!doc.uploadedByMe && !alreadyViewed) {
       setViewedDocIds((prev) => [...prev, doc.id]);
       addLocalLedger(-POINTS_CONFIG.viewCost, 'document_view', `${property.buildingName} PDF 열람`, doc.id);
@@ -469,6 +469,40 @@ export default function DeunggiroApp({
     }
   }
 
+  function handleTriggerRealSampleUpload() {
+    setTab('share');
+    setAutoRunTestCounter((c) => c + 1);
+  }
+
+  async function handleDeleteTestSamples() {
+    if (supabaseConfigured && !user) {
+      setAuthModal('login');
+      showToast('예시 PDF를 삭제하려면 먼저 로그인해 주세요.');
+      return;
+    }
+
+    setTestActionBusy(true);
+    try {
+      if (supabaseConfigured && user) {
+        const res = await fetch('/api/test-samples', { method: 'DELETE' });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          showToast(data?.message || '예시 PDF를 삭제하지 못했어요.');
+          return;
+        }
+        await hydrateFromServer();
+        showToast(`예시 PDF ${data.deletedCount ?? 0}건을 Supabase에서 삭제했어요.`);
+      } else {
+        setProperties((prev) => prev.filter((p) => !isTestSamplePropertyId(p.id)));
+        setDocuments((prev) => prev.filter((d) => !isTestSamplePropertyId(d.propertyId)));
+        setWatchlist((prev) => prev.filter((w) => !isTestSamplePropertyId(w.targetId)));
+        showToast('예시 PDF를 모두 삭제했어요.');
+      }
+    } finally {
+      setTestActionBusy(false);
+    }
+  }
+
   async function handleSignOut() {
     const supabase = getSupabaseBrowserClient();
     if (supabase) await supabase.auth.signOut();
@@ -553,17 +587,24 @@ export default function DeunggiroApp({
             properties={properties}
             documents={documents}
             watchlist={watchlist}
-            onOpenPdf={handleOpenPdf}
+            testActionBusy={testActionBusy}
+            onOpenDetail={(prop) => setDetailPropertyId(prop.id)}
             onToggleWatch={handleToggleWatch}
             onGoShare={() => setTab('share')}
+            onUploadTestSamples={handleTriggerRealSampleUpload}
+            onDeleteTestSamples={handleDeleteTestSamples}
           />
         )}
         {tab === 'share' && (
           <ShareTab
             isLoggedIn={Boolean(user)}
             supabaseConfigured={supabaseConfigured}
+            hasTestSamples={properties.some((p) => isTestSamplePropertyId(p.id))}
+            testActionBusy={testActionBusy}
+            autoRunTestCounter={autoRunTestCounter}
             onRequireLogin={() => setAuthModal('login')}
             onDocumentsPublished={handleDocumentsPublished}
+            onDeleteTestSamples={handleDeleteTestSamples}
             onToast={showToast}
           />
         )}
@@ -572,7 +613,7 @@ export default function DeunggiroApp({
             properties={properties}
             documents={documents}
             watchlist={watchlist}
-            onOpenPdf={handleOpenPdf}
+            onOpenDetail={(prop) => setDetailPropertyId(prop.id)}
             onRemoveWatch={handleRemoveWatch}
             onUpdateWatchMeta={handleUpdateWatchMeta}
             onBulkAddWatch={handleBulkAddWatch}
@@ -592,18 +633,15 @@ export default function DeunggiroApp({
         )}
       </main>
 
-      <PdfViewerModal
-        open={pdfModal.open}
-        property={pdfModal.property}
-        document={pdfModal.document}
-        pdfUrl={pdfModal.url}
-        loading={pdfModal.loading}
-        error={pdfModal.error}
-        isWatched={Boolean(pdfModal.property && watchlist.some((w) => w.targetId === pdfModal.property?.id))}
-        onToggleWatch={() => {
-          if (pdfModal.property) void handleToggleWatch(pdfModal.property);
-        }}
-        onClose={() => setPdfModal((prev) => ({ ...prev, open: false }))}
+      <PropertyDetailModal
+        open={detailProperty !== null}
+        property={detailProperty}
+        documents={detailDocuments}
+        isWatched={Boolean(detailProperty && watchlist.some((w) => w.targetId === detailProperty.id))}
+        openingDocId={openingDocId}
+        onOpenPdfNewWindow={handleOpenPdfNewWindow}
+        onToggleWatch={handleToggleWatch}
+        onClose={() => setDetailPropertyId(null)}
       />
 
       <AuthModal
