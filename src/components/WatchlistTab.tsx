@@ -11,6 +11,7 @@ import {
 import { POINTS_CONFIG } from '@/lib/points-config';
 
 interface WatchlistTabProps {
+  isLoggedIn: boolean;
   properties: RegistryProperty[];
   documents: RegistryDocumentItem[];
   watchlist: WatchItem[];
@@ -26,6 +27,7 @@ interface WatchlistTabProps {
   ) => void;
   onBulkAddWatch: (entries: Array<{ targetId: string; memo: string }>) => void;
   onRunMonitoringCheck: () => void;
+  onRequireLogin: () => void;
   onGoSearch: () => void;
 }
 
@@ -36,6 +38,7 @@ const CHANNEL_LABELS: Record<'in_app' | 'kakao' | 'sms', string> = {
 };
 
 export default function WatchlistTab({
+  isLoggedIn,
   properties,
   documents,
   watchlist,
@@ -47,6 +50,7 @@ export default function WatchlistTab({
   onUpdateWatchMeta,
   onBulkAddWatch,
   onRunMonitoringCheck,
+  onRequireLogin,
   onGoSearch,
 }: WatchlistTabProps) {
   const [search, setSearch] = useState('');
@@ -100,6 +104,14 @@ export default function WatchlistTab({
     });
   }, [watchlist, statusFilter, search, propMap]);
 
+  function handleOpenBulk() {
+    if (!isLoggedIn && usesSavedMonitoring) {
+      onRequireLogin();
+      return;
+    }
+    setBulkOpen((v) => !v);
+  }
+
   function handleBulkSubmit(e: React.FormEvent) {
     e.preventDefault();
     const lines = bulkText
@@ -121,97 +133,167 @@ export default function WatchlistTab({
     }
   }
 
-  function handleLoadSamplePortfolio() {
-    const entries = properties.slice(0, 8).map((p, idx) => ({
-      targetId: p.id,
-      memo: idx === 0 ? '내 전세집' : `담보 관리 #${idx + 1}`,
-    }));
-    onBulkAddWatch(entries);
-  }
-
   return (
     <div className="page-container">
-      <section className="page-head">
+      <section className="wl-header">
         <div>
-          <h1>내 관리 물건 (등기변동 알림)</h1>
-          <p>
-            개인의 전세집 1건부터 금융권의 담보 물건 200건까지 한눈에 관리하고, 변동이 생기면 바로 알림을 받으세요.
+          <h1 className="wl-title">내 관리 물건</h1>
+          <p className="wl-subtitle">
+            등록한 부동산의 소유권·근저당 등 권리 변동을 자동으로 모니터링해요.
           </p>
         </div>
-        <div className="head-actions">
-          {canManageMonitor && <Link href="/admin/monitor" className="btn btn-secondary">조회 결과 등록</Link>}
-          <button type="button" className="btn btn-secondary" onClick={() => setBulkOpen((v) => !v)}>
-            고유번호 일괄 등록
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            disabled={watchlist.length === 0 || checkingMonitoring}
-            onClick={onRunMonitoringCheck}
-          >
-            {checkingMonitoring ? (
+
+        {(watchlist.length > 0 || canManageMonitor) && (
+          <div className="wl-header-actions">
+            {canManageMonitor && (
+              <Link href="/admin/monitor" className="btn btn-secondary btn-sm">
+                조회 결과 등록
+              </Link>
+            )}
+            {watchlist.length > 0 && (
               <>
-                <span className="btn-spinner" aria-hidden="true" />
-                <span>확인 중...</span>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleOpenBulk}>
+                  고유번호 일괄 등록
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={checkingMonitoring}
+                  onClick={onRunMonitoringCheck}
+                >
+                  {checkingMonitoring ? (
+                    <>
+                      <span className="btn-spinner" aria-hidden="true" />
+                      <span>확인 중...</span>
+                    </>
+                  ) : usesSavedMonitoring ? (
+                    '확인 내역 새로고침'
+                  ) : (
+                    '지금 변동 확인'
+                  )}
+                </button>
               </>
-            ) : usesSavedMonitoring ? '확인 내역 새로고침' : '변동 확인 체험'}
-          </button>
-        </div>
+            )}
+          </div>
+        )}
       </section>
 
-      <section className="kpi-grid">
-        <button type="button" className={`kpi-card ${statusFilter === 'all' ? 'is-active' : ''}`} onClick={() => setStatusFilter('all')}>
-          <span className="kpi-label">전체 관리 물건</span>
-          <strong className="kpi-value">{counts.total}건</strong>
+      {/* Compact Summary / Filter Strip */}
+      <section className="wl-summary-strip" role="tablist" aria-label="관리 물건 상태 필터">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'all'}
+          className={`wl-stat-cell ${statusFilter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setStatusFilter('all')}
+        >
+          <span className="wl-stat-label">전체 관리 물건</span>
+          <strong className={`wl-stat-value tabular ${counts.total > 0 ? 'tone-default' : 'tone-zero'}`}>
+            {counts.total}건
+          </strong>
         </button>
-        <button type="button" className={`kpi-card ${statusFilter === 'changed' ? 'is-active' : ''}`} onClick={() => setStatusFilter('changed')}>
-          <span className="kpi-label">변동 감지</span>
-          <strong className="kpi-value text-primary-accent">{counts.changed}건</strong>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'changed'}
+          className={`wl-stat-cell ${statusFilter === 'changed' ? 'is-active' : ''}`}
+          onClick={() => setStatusFilter('changed')}
+        >
+          <span className="wl-stat-label">변동 감지</span>
+          <strong className={`wl-stat-value tabular ${counts.changed > 0 ? 'tone-alert' : 'tone-zero'}`}>
+            {counts.changed}건
+          </strong>
         </button>
-        <button type="button" className={`kpi-card ${statusFilter === 'needs_update' ? 'is-active' : ''}`} onClick={() => setStatusFilter('needs_update')}>
-          <span className="kpi-label">PDF 갱신 필요</span>
-          <strong className="kpi-value text-warning">{counts.needsUpdate}건</strong>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'needs_update'}
+          className={`wl-stat-cell ${statusFilter === 'needs_update' ? 'is-active' : ''}`}
+          onClick={() => setStatusFilter('needs_update')}
+        >
+          <span className="wl-stat-label">PDF 갱신 필요</span>
+          <strong className={`wl-stat-value tabular ${counts.needsUpdate > 0 ? 'tone-warning' : 'tone-zero'}`}>
+            {counts.needsUpdate}건
+          </strong>
         </button>
-        <button type="button" className={`kpi-card ${statusFilter === 'normal' ? 'is-active' : ''}`} onClick={() => setStatusFilter('normal')}>
-          <span className="kpi-label">변동 없음 (안심)</span>
-          <strong className="kpi-value text-success">{counts.normal}건</strong>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={statusFilter === 'normal'}
+          className={`wl-stat-cell ${statusFilter === 'normal' ? 'is-active' : ''}`}
+          onClick={() => setStatusFilter('normal')}
+        >
+          <span className="wl-stat-label">변동 없음</span>
+          <strong className={`wl-stat-value tabular ${counts.normal > 0 ? 'tone-safe' : 'tone-zero'}`}>
+            {counts.normal}건
+          </strong>
         </button>
       </section>
 
       {bulkOpen && (
         <form className="card-panel bulk-box" onSubmit={handleBulkSubmit}>
           <div className="bulk-box-head">
-            <h3>고유번호 일괄 등록 (금융권 다건 관리용)</h3>
-            <p>한 줄에 하나씩 `부동산 고유번호, 메모` 형식으로 붙여넣으세요. (최대 500건)</p>
+            <h3>고유번호 일괄 등록</h3>
+            <p>한 줄에 하나씩 `부동산 고유번호, 메모` 형식으로 붙여넣어 주세요. (최대 500건)</p>
           </div>
           <textarea
             rows={4}
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}
-            placeholder={'1101-2024-004128, 강남 담보 #1\n1102-2024-019204, 반포 전세집'}
+            placeholder={'1146-2024-001001, 강남 담보 #1\n1150-2024-001002, 반포 전세집'}
           />
           <div className="bulk-box-actions">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBulkOpen(false)}>취소</button>
-            <button type="submit" className="btn btn-primary btn-sm">일괄 등록하기</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBulkOpen(false)}>
+              취소
+            </button>
+            <button type="submit" className="btn btn-primary btn-sm">
+              일괄 등록하기
+            </button>
           </div>
         </form>
       )}
 
       {watchlist.length === 0 ? (
-        <div className="empty-card">
-          <h3>아직 변동 알림을 켠 부동산이 없어요</h3>
+        <div className="empty-state-card wl-empty-card">
+          <div className="empty-state-icon" aria-hidden="true">
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+              <path d="M4 2C2.8 3.7 2 5.7 2 8" />
+              <path d="M22 8c0-2.3-.8-4.3-2-6" />
+            </svg>
+          </div>
+          <h3>아직 관리 중인 물건이 없어요</h3>
           <p>
-            등기 검색에서 내 전세집이나 관리 중인 담보 물건을 추가하면 변동 발생 시 알림을 보내드립니다.
-            ({POINTS_CONFIG.freeWatchlistCount}건 무료 · 추가 건당 월 {POINTS_CONFIG.monitorCost}{POINTS_CONFIG.unit})
+            전세집이나 관심 물건을 등록하면 근저당·압류 등 권리 변동이 생길 때 바로 알려드려요.
           </p>
-          <div className="empty-actions">
-            <button type="button" className="btn btn-primary" onClick={onGoSearch}>
+          <div className="wl-empty-actions">
+            <button type="button" className="btn btn-primary empty-state-cta" onClick={onGoSearch}>
               등기 검색에서 물건 추가
             </button>
-            <button type="button" className="btn btn-secondary" onClick={() => setBulkOpen(true)}>
+            <button
+              type="button"
+              className="btn btn-secondary empty-state-cta"
+              onClick={handleOpenBulk}
+            >
               고유번호 일괄 등록
             </button>
           </div>
+          <span className="wl-empty-caption tabular">
+            {POINTS_CONFIG.freeWatchlistCount}건 무료 · 추가 건당 월 {POINTS_CONFIG.monitorCost}{POINTS_CONFIG.unit}
+          </span>
         </div>
       ) : (
         <section className="card-panel">
@@ -223,7 +305,9 @@ export default function WatchlistTab({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="관리 목록 내 주소, 건물명, 고유번호, 메모 검색"
             />
-            <span className="result-count">표시 중 <strong>{filtered.length}</strong> / {watchlist.length}건</span>
+            <span className="result-count tabular">
+              표시 중 <strong>{filtered.length}</strong> / {watchlist.length}건
+            </span>
           </div>
 
           <div className="table-wrap">
@@ -248,7 +332,7 @@ export default function WatchlistTab({
                         <div className="cell-strong">
                           {prop ? `${prop.buildingName}${prop.unitName ? ` ${prop.unitName}` : ''}` : item.targetId}
                         </div>
-                        <small className="cell-sub">
+                        <small className="cell-sub tabular">
                           {prop ? `${prop.address} · ${prop.registryUniqueNo}` : '고유번호 직접 등록'}
                         </small>
                       </td>
@@ -270,7 +354,7 @@ export default function WatchlistTab({
                       <td>
                         {latestDoc ? (
                           <div>
-                            <div>{formatKstDateTime(latestDoc.issuedAt)}</div>
+                            <div className="tabular">{formatKstDateTime(latestDoc.issuedAt)}</div>
                             {item.needsUpdate && <span className="badge badge-warning">PDF 갱신 필요</span>}
                           </div>
                         ) : (
@@ -278,13 +362,13 @@ export default function WatchlistTab({
                         )}
                       </td>
                       <td>
-                        {item.status === 'received' && <span className="badge badge-info">등기신청 접수</span>}
-                        {item.status === 'completed' && <span className="badge badge-warning">등기 완료</span>}
-                        {item.status === 'failed' && <span className="badge badge-danger">조회 실패</span>}
+                        {item.status === 'received' && <span className="badge badge-danger">등기신청 접수</span>}
+                        {item.status === 'completed' && <span className="badge badge-danger">등기 완료</span>}
+                        {item.status === 'failed' && <span className="badge badge-warning">조회 실패</span>}
                         {item.status === 'normal' && (item.lastSuccessAt
                           ? <span className="badge badge-success">변동 없음</span>
                           : <span className="badge badge-neutral">확인 대기</span>)}
-                        <div className="cell-sub-sm">확인: {formatKstDateTime(item.lastSuccessAt)}</div>
+                        <div className="cell-sub-sm tabular">확인: {formatKstDateTime(item.lastSuccessAt)}</div>
                       </td>
                       <td>
                         <select

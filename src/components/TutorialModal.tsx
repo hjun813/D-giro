@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { POINTS_CONFIG } from '@/lib/points-config';
+import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 
 interface TutorialModalProps {
   open: boolean;
@@ -64,6 +65,8 @@ export default function TutorialModal({
   onGoTab,
 }: TutorialModalProps) {
   const [step, setStep] = useState(0);
+
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;

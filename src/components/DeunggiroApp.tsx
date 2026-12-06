@@ -19,6 +19,7 @@ import { normalizePropertyUid } from '@/lib/monitor';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import ActivityTab from './ActivityTab';
 import AuthModal from './AuthModal';
+import LandingPage from './LandingPage';
 import PropertyDetailModal from './PropertyDetailModal';
 import SearchTab from './SearchTab';
 import ShareTab from './ShareTab';
@@ -33,15 +34,19 @@ interface UserInfo {
 }
 
 const LOCAL_STATE_KEY = 'deunggiro-v2-state';
+const LANDING_SEEN_KEY = 'deunggiro-landing-seen';
 
 export default function DeunggiroApp({
   initialTab = 'search',
   initialAuthModal = null,
+  initialShowLanding = false,
 }: {
   initialTab?: AppTab;
   initialAuthModal?: 'login' | 'register' | null;
+  initialShowLanding?: boolean;
 }) {
   const [tab, setTab] = useState<AppTab>(initialTab);
+  const [showLanding, setShowLanding] = useState(initialShowLanding);
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [canManageMonitor, setCanManageMonitor] = useState(false);
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -57,6 +62,9 @@ export default function DeunggiroApp({
   const [autoRunTestCounter, setAutoRunTestCounter] = useState(0);
   const [tutorialOpen, setTutorialOpen] = useState(false);
   const [tutorialNewSignup, setTutorialNewSignup] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [demoDrawerOpen, setDemoDrawerOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [pointLedger, setPointLedger] = useState<PointLedgerItem[]>([]);
   const [viewedDocIds, setViewedDocIds] = useState<string[]>([]);
@@ -79,9 +87,24 @@ export default function DeunggiroApp({
     toastTimerRef.current = setTimeout(() => setToast(null), 3200);
   }, []);
 
-  // Load local demo state once
+  // Close account dropdown on outside click
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', onDocClick);
+    return () => document.removeEventListener('mousedown', onDocClick);
+  }, [accountMenuOpen]);
+
+  // Load local demo state
   useEffect(() => {
     try {
+      if (window.localStorage.getItem(LANDING_SEEN_KEY) === '1') {
+        setShowLanding(false);
+      }
       const raw = window.localStorage.getItem(LOCAL_STATE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
@@ -184,6 +207,13 @@ export default function DeunggiroApp({
       }
 
       if (configured && sessionData?.user) {
+        // 이미 로그인된 사용자는 랜딩 페이지를 건너뛰고 바로 서비스로 진입
+        setShowLanding(false);
+        try {
+          window.localStorage.setItem(LANDING_SEEN_KEY, '1');
+        } catch {
+          // ignore
+        }
         // 첫 가입/첫 로그인 회원이면 튜토리얼 자동 1회 표시
         try {
           const seenKey = `deunggiro-tutorial-seen:${sessionData.user.id}`;
@@ -716,91 +746,200 @@ export default function DeunggiroApp({
     showToast('로그아웃했어요.');
   }
 
+  function enterWorkspace(openAuth?: 'login' | 'register') {
+    try {
+      window.localStorage.setItem(LANDING_SEEN_KEY, '1');
+      document.cookie = 'deunggiro_entered=1; path=/; max-age=31536000; samesite=lax';
+    } catch {
+      // ignore
+    }
+    setShowLanding(false);
+    if (openAuth) setAuthModal(openAuth);
+  }
+
   const isAnyLoading = initialLoading || testActionBusy || watchBusy || checkingMonitoring || openingDocId !== null;
+
+  const hasTestSamples = useMemo(
+    () => properties.some((p) => isTestSamplePropertyId(p.id)),
+    [properties],
+  );
+
+  const userInitial = useMemo(() => {
+    if (!user?.email) return 'U';
+    return user.email.trim().charAt(0).toUpperCase() || 'U';
+  }, [user]);
+
+  if (showLanding && !user) {
+    return (
+      <>
+        <LandingPage
+          onStartApp={() => enterWorkspace()}
+          onStartSignup={() => enterWorkspace('register')}
+          onStartLogin={() => enterWorkspace('login')}
+        />
+        <AuthModal
+          open={authModal !== null}
+          initialMode={authModal || 'login'}
+          supabaseConfigured={supabaseConfigured}
+          onClose={() => setAuthModal(null)}
+          onSuccess={(mode) => {
+            enterWorkspace();
+            void hydrateFromServer();
+            if (mode === 'register') {
+              setTutorialNewSignup(true);
+              setTutorialOpen(true);
+              showToast('회원가입을 환영합니다! 이용 가이드를 확인해 보세요.');
+            } else {
+              showToast('로그인되었어요.');
+            }
+          }}
+        />
+      </>
+    );
+  }
 
   return (
     <div className="app-shell">
       {isAnyLoading && <div className="global-progress-bar" role="progressbar" aria-label="작업 처리 중" />}
-      <header className="topbar">
-        <div className="topbar-inner">
-          <button type="button" className="brand-btn" onClick={() => setTab('search')} aria-label="등기로 홈">
-            <img src="/assets/images/logo.png" width={104} height={45} alt="등기로" />
-          </button>
-
-          <nav className="nav-tabs" aria-label="주요 메뉴">
-            <button
-              type="button"
-              className={`nav-tab ${tab === 'search' ? 'is-active' : ''}`}
-              onClick={() => setTab('search')}
-            >
-              등기 검색
+      <header className="gnb">
+        <div className="gnb-inner">
+          <div className="gnb-left">
+            <button type="button" className="brand-wordmark" onClick={() => setTab('search')} aria-label="등기로 홈">
+              <span className="brand-symbol-wrap" aria-hidden="true">
+                <img src="/assets/images/app_icon_light.png" width={30} height={30} alt="" />
+              </span>
+              <span className="brand-mark-text">등기로</span>
             </button>
+
+            <nav className="gnb-nav" aria-label="주요 메뉴">
+              <button
+                type="button"
+                className={`gnb-tab ${tab === 'search' ? 'is-active' : ''}`}
+                onClick={() => setTab('search')}
+              >
+                등기 검색
+              </button>
+              <button
+                type="button"
+                className={`gnb-tab ${tab === 'watchlist' ? 'is-active' : ''}`}
+                onClick={() => setTab('watchlist')}
+              >
+                내 관리 물건
+                {watchlist.length > 0 && <span className="gnb-tab-count tabular">{watchlist.length}</span>}
+              </button>
+              <button
+                type="button"
+                className={`gnb-tab ${tab === 'activity' ? 'is-active' : ''}`}
+                onClick={() => setTab('activity')}
+              >
+                알림
+                {unreadAlertCount > 0 && (
+                  <span className="gnb-tab-dot" aria-label={`읽지 않은 알림 ${unreadAlertCount}건`} />
+                )}
+              </button>
+            </nav>
+          </div>
+
+          <div className="gnb-right">
+            {user ? (
+              <>
+                <button
+                  type="button"
+                  className="gnb-points-btn tabular"
+                  onClick={() => setTab('activity')}
+                  title="포인트 내역 보기"
+                >
+                  {pointsBalance.toLocaleString('ko-KR')}{POINTS_CONFIG.unit}
+                </button>
+
+                <div className="account-dropdown-wrap" ref={accountMenuRef}>
+                  <button
+                    type="button"
+                    className="avatar-btn"
+                    aria-expanded={accountMenuOpen}
+                    aria-haspopup="menu"
+                    aria-label="계정 메뉴"
+                    onClick={() => setAccountMenuOpen((v) => !v)}
+                  >
+                    {userInitial}
+                  </button>
+                  {accountMenuOpen && (
+                    <div className="account-dropdown" role="menu">
+                      <div className="account-dropdown-head">
+                        <span className="account-dropdown-email">{user.email}</span>
+                        <span className="account-dropdown-points tabular">
+                          보유 {pointsBalance.toLocaleString('ko-KR')}{POINTS_CONFIG.unit}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          setTab('activity');
+                        }}
+                      >
+                        알림 · 포인트 내역
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          setTutorialNewSignup(false);
+                          setTutorialOpen(true);
+                        }}
+                      >
+                        서비스 이용 가이드
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="account-dropdown-item is-danger"
+                        onClick={() => {
+                          setAccountMenuOpen(false);
+                          void handleSignOut();
+                        }}
+                      >
+                        로그아웃
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="gnb-help-ghost"
+                  onClick={() => {
+                    setTutorialNewSignup(false);
+                    setTutorialOpen(true);
+                  }}
+                  title="서비스 이용 가이드"
+                  aria-label="서비스 이용 가이드"
+                >
+                  ?
+                </button>
+                <button
+                  type="button"
+                  className="gnb-login-btn"
+                  onClick={() => setAuthModal('login')}
+                >
+                  로그인
+                </button>
+              </>
+            )}
+
             <button
               type="button"
-              className={`nav-tab ${tab === 'share' ? 'is-active' : ''}`}
+              className="gnb-cta-btn"
               onClick={() => setTab('share')}
             >
-              등기 공유 <span className="nav-pill">+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}</span>
+              등기 공유하기
             </button>
-            <button
-              type="button"
-              className={`nav-tab ${tab === 'watchlist' ? 'is-active' : ''}`}
-              onClick={() => setTab('watchlist')}
-            >
-              내 관리 물건
-              {watchlist.length > 0 && <span className="nav-count">{watchlist.length}</span>}
-            </button>
-            <button
-              type="button"
-              className={`nav-tab ${tab === 'activity' ? 'is-active' : ''}`}
-              onClick={() => setTab('activity')}
-            >
-              알림 & 포인트
-              {unreadAlertCount > 0 && <span className="nav-dot" aria-label={`읽지 않은 알림 ${unreadAlertCount}건`}>{unreadAlertCount}</span>}
-            </button>
-          </nav>
-
-          <div className="topbar-right">
-            <button
-              type="button"
-              className="btn-help-circle"
-              onClick={() => {
-                setTutorialNewSignup(false);
-                setTutorialOpen(true);
-              }}
-              title="서비스 이용 가이드 보기"
-              aria-label="서비스 이용 가이드 보기"
-            >
-              ?
-            </button>
-
-            {user && (
-              <button
-                type="button"
-                className="points-chip"
-                onClick={() => setTab('activity')}
-                title="내 포인트 내역 보기"
-              >
-                {pointsBalance.toLocaleString('ko-KR')}{POINTS_CONFIG.unit}
-              </button>
-            )}
-
-            {user ? (
-              <div className="user-menu">
-                <span className="user-email">{user.email}</span>
-                <button type="button" className="btn-header-ghost" onClick={handleSignOut}>
-                  로그아웃
-                </button>
-              </div>
-            ) : (
-              <button
-                type="button"
-                className="btn-header-primary"
-                onClick={() => setAuthModal('login')}
-              >
-                로그인
-              </button>
-            )}
           </div>
         </div>
       </header>
@@ -812,29 +951,24 @@ export default function DeunggiroApp({
             documents={documents}
             watchlist={watchlist}
             initialLoading={initialLoading}
-            testActionBusy={testActionBusy}
             onOpenDetail={(prop) => setSelectedPropertyId(prop.id)}
             onToggleWatch={handleToggleWatch}
             onGoShare={() => setTab('share')}
-            onUploadTestSamples={handleTriggerRealSampleUpload}
-            onDeleteTestSamples={handleDeleteTestSamples}
           />
         )}
         {tab === 'share' && (
           <ShareTab
             isLoggedIn={Boolean(user)}
             supabaseConfigured={supabaseConfigured}
-            hasTestSamples={properties.some((p) => isTestSamplePropertyId(p.id))}
-            testActionBusy={testActionBusy}
             autoRunTestCounter={autoRunTestCounter}
             onRequireLogin={() => setAuthModal('login')}
             onDocumentsPublished={handleDocumentsPublished}
-            onDeleteTestSamples={handleDeleteTestSamples}
             onToast={showToast}
           />
         )}
         {tab === 'watchlist' && (
           <WatchlistTab
+            isLoggedIn={Boolean(user)}
             properties={properties}
             documents={documents}
             watchlist={watchlist}
@@ -846,6 +980,7 @@ export default function DeunggiroApp({
             onUpdateWatchMeta={handleUpdateWatchMeta}
             onBulkAddWatch={handleBulkAddWatch}
             onRunMonitoringCheck={handleRunMonitoringCheck}
+            onRequireLogin={() => setAuthModal('login')}
             onGoSearch={() => setTab('search')}
           />
         )}
@@ -864,6 +999,73 @@ export default function DeunggiroApp({
           />
         )}
       </main>
+
+      {/* Isolated Demo Data Management Floating Tool */}
+      <div className="demo-float-wrap">
+        {demoDrawerOpen && (
+          <div className="demo-float-popover" role="dialog" aria-label="데모 데이터 관리">
+            <div className="demo-float-head">
+              <strong>데모 데이터 관리</strong>
+              <button
+                type="button"
+                className="btn-icon"
+                style={{ width: 26, height: 26, fontSize: 16 }}
+                onClick={() => setDemoDrawerOpen(false)}
+                aria-label="닫기"
+              >
+                ×
+              </button>
+            </div>
+            <p className="demo-float-desc">
+              대법원 양식 예시 PDF 10건을 실제 파싱·등록 파이프라인으로 올리거나 일괄 삭제합니다.
+            </p>
+            <div className="demo-float-actions">
+              <button
+                type="button"
+                className="btn btn-soft btn-sm btn-block"
+                disabled={testActionBusy}
+                onClick={() => {
+                  setDemoDrawerOpen(false);
+                  handleTriggerRealSampleUpload();
+                }}
+              >
+                예시 PDF 10건 올리기
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm btn-block"
+                disabled={testActionBusy || !hasTestSamples}
+                onClick={() => {
+                  setDemoDrawerOpen(false);
+                  void handleDeleteTestSamples();
+                }}
+              >
+                {testActionBusy ? '삭제 중...' : '예시 PDF 삭제하기'}
+              </button>
+              {watchlist.length > 0 && !(supabaseConfigured && user) && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm btn-block"
+                  onClick={() => {
+                    setDemoDrawerOpen(false);
+                    void handleRunMonitoringCheck();
+                  }}
+                >
+                  변동 확인 시뮬레이션 실행
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          className="demo-float-trigger"
+          aria-expanded={demoDrawerOpen}
+          onClick={() => setDemoDrawerOpen((v) => !v)}
+        >
+          데모 데이터 관리
+        </button>
+      </div>
 
       <PropertyDetailModal
         open={selectedProperty !== null}
