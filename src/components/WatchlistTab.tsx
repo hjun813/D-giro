@@ -3,7 +3,6 @@
 import Link from 'next/link';
 import { useMemo, useState } from 'react';
 import {
-  formatKstDateTime,
   type RegistryDocumentItem,
   type RegistryProperty,
   type WatchItem,
@@ -36,6 +35,28 @@ const CHANNEL_LABELS: Record<'in_app' | 'kakao' | 'sms', string> = {
   kakao: '카카오 알림톡',
   sms: '문자(SMS)',
 };
+
+function cleanDisplayAddress(address: string, buildingName: string): string {
+  if (!address) return '';
+  const baseName = buildingName.split(' ')[0]?.trim();
+  if (baseName && baseName.length >= 2 && address.includes(baseName)) {
+    return address.replace(baseName, '').replace(/\s+/g, ' ').trim();
+  }
+  return address;
+}
+
+function formatCompactDateTime(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const kst = new Date(date.getTime() + 9 * 60 * 60 * 1000);
+  const y = kst.getUTCFullYear();
+  const m = String(kst.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(kst.getUTCDate()).padStart(2, '0');
+  const hh = String(kst.getUTCHours()).padStart(2, '0');
+  const mm = String(kst.getUTCMinutes()).padStart(2, '0');
+  return `${y}.${m}.${d} ${hh}:${mm}`;
+}
 
 export default function WatchlistTab({
   isLoggedIn,
@@ -152,25 +173,31 @@ export default function WatchlistTab({
             )}
             {watchlist.length > 0 && (
               <>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={handleOpenBulk}>
-                  고유번호 일괄 등록
-                </button>
                 <button
                   type="button"
-                  className="btn btn-primary btn-sm"
+                  className="btn btn-secondary btn-sm wl-refresh-btn"
                   disabled={checkingMonitoring}
                   onClick={onRunMonitoringCheck}
                 >
-                  {checkingMonitoring ? (
-                    <>
-                      <span className="btn-spinner" aria-hidden="true" />
-                      <span>확인 중...</span>
-                    </>
-                  ) : usesSavedMonitoring ? (
-                    '확인 내역 새로고침'
-                  ) : (
-                    '지금 변동 확인'
-                  )}
+                  <svg
+                    className={checkingMonitoring ? 'icon-spin' : ''}
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                    <path d="M21 3v5h-5" />
+                  </svg>
+                  <span>{checkingMonitoring ? '확인 중...' : usesSavedMonitoring ? '확인 내역 새로고침' : '지금 변동 확인'}</span>
+                </button>
+                <button type="button" className="btn btn-soft btn-sm" onClick={handleOpenBulk}>
+                  + 고유번호 일괄 등록
                 </button>
               </>
             )}
@@ -296,7 +323,7 @@ export default function WatchlistTab({
           </span>
         </div>
       ) : (
-        <section className="card-panel">
+        <section className="card-panel wl-table-card">
           <div className="table-toolbar">
             <input
               type="search"
@@ -311,91 +338,136 @@ export default function WatchlistTab({
           </div>
 
           <div className="table-wrap">
-            <table className="data-table">
+            <table className="data-table wl-table">
               <thead>
                 <tr>
-                  <th>부동산 / 고유번호</th>
-                  <th>관리 메모</th>
-                  <th>최신 등본</th>
-                  <th>변동 상태</th>
-                  <th>알림 채널</th>
-                  <th className="align-right">관리</th>
+                  <th className="col-property">부동산 / 고유번호</th>
+                  <th className="col-memo">관리 메모</th>
+                  <th className="col-doc">최신 등본</th>
+                  <th className="col-status">변동 상태</th>
+                  <th className="col-channel">알림 채널</th>
+                  <th className="col-actions align-right">관리</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((item) => {
                   const prop = propMap.get(item.targetId);
                   const latestDoc = latestDocMap.get(item.targetId);
+                  const displayAddr = prop ? cleanDisplayAddress(prop.address, prop.buildingName) : '';
+                  const uniqueNo = prop?.registryUniqueNo || item.targetId.replace(/^iros:/, '');
+                  const lastCheckedStr = formatCompactDateTime(item.lastSuccessAt);
+                  const latestIssuedStr = formatCompactDateTime(latestDoc?.issuedAt);
+
                   return (
                     <tr key={item.targetId}>
-                      <td>
-                        <div className="cell-strong">
+                      <td className="col-property">
+                        <div className="wl-prop-title">
                           {prop ? `${prop.buildingName}${prop.unitName ? ` ${prop.unitName}` : ''}` : item.targetId}
                         </div>
-                        <small className="cell-sub tabular">
-                          {prop ? `${prop.address} · ${prop.registryUniqueNo}` : '고유번호 직접 등록'}
-                        </small>
+                        {displayAddr && <div className="wl-prop-addr">{displayAddr}</div>}
+                        <div className="wl-prop-uid tabular">{uniqueNo}</div>
                       </td>
-                      <td>
-                        <input
-                          type="text"
-                          className="inline-memo"
-                          value={item.memo}
-                          placeholder="메모 (예: 내 전세집)"
-                          onChange={(e) => onUpdateWatchMeta(item.targetId, { memo: e.target.value }, false)}
-                          onBlur={(e) => onUpdateWatchMeta(item.targetId, { memo: e.target.value }, true)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              (e.currentTarget as HTMLInputElement).blur();
-                            }
-                          }}
-                        />
+
+                      <td className="col-memo">
+                        <div className="wl-memo-wrap">
+                          <input
+                            type="text"
+                            className="wl-memo-input"
+                            value={item.memo}
+                            placeholder="메모 입력 (예: 내 전세집)"
+                            onChange={(e) => onUpdateWatchMeta(item.targetId, { memo: e.target.value }, false)}
+                            onBlur={(e) => onUpdateWatchMeta(item.targetId, { memo: e.target.value }, true)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                (e.currentTarget as HTMLInputElement).blur();
+                              }
+                            }}
+                          />
+                          <svg
+                            className="wl-memo-pencil"
+                            width="13"
+                            height="13"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                          </svg>
+                        </div>
                       </td>
-                      <td>
+
+                      <td className="col-doc">
                         {latestDoc ? (
-                          <div>
-                            <div className="tabular">{formatKstDateTime(latestDoc.issuedAt)}</div>
-                            {item.needsUpdate && <span className="badge badge-warning">PDF 갱신 필요</span>}
+                          <div className="wl-doc-cell">
+                            <span className="wl-doc-date tabular">{latestIssuedStr || '-'}</span>
+                            {item.needsUpdate && <span className="badge badge-warning">갱신 필요</span>}
                           </div>
                         ) : (
-                          <span className="cell-sub">공유 PDF 없음</span>
+                          <span className="wl-muted-nowrap">공유 PDF 없음</span>
                         )}
                       </td>
-                      <td>
-                        {item.status === 'received' && <span className="badge badge-danger">등기신청 접수</span>}
-                        {item.status === 'completed' && <span className="badge badge-danger">등기 완료</span>}
-                        {item.status === 'failed' && <span className="badge badge-warning">조회 실패</span>}
-                        {item.status === 'normal' && (item.lastSuccessAt
-                          ? <span className="badge badge-success">변동 없음</span>
-                          : <span className="badge badge-neutral">확인 대기</span>)}
-                        <div className="cell-sub-sm tabular">확인: {formatKstDateTime(item.lastSuccessAt)}</div>
+
+                      <td className="col-status">
+                        <div className="wl-status-cell">
+                          {item.status === 'received' && <span className="badge badge-danger">등기신청 접수</span>}
+                          {item.status === 'completed' && <span className="badge badge-danger">등기 완료</span>}
+                          {item.status === 'failed' && <span className="badge badge-warning">조회 실패</span>}
+                          {item.status === 'normal' && (item.lastSuccessAt
+                            ? <span className="badge badge-success">변동 없음</span>
+                            : <span className="badge badge-neutral">확인 대기</span>)}
+                          <span className="wl-status-sub tabular">
+                            {lastCheckedStr ? `확인 ${lastCheckedStr}` : '확인 이력 없음'}
+                          </span>
+                        </div>
                       </td>
-                      <td>
-                        <select
-                          className="inline-select"
-                          value={item.notifyChannel}
-                          aria-label="알림 채널 선택"
-                          onChange={(e) =>
-                            onUpdateWatchMeta(item.targetId, {
-                              notifyChannel: e.target.value as 'in_app' | 'kakao' | 'sms',
-                            })
-                          }
-                        >
-                          {(['in_app', 'kakao', 'sms'] as const).map((ch) => (
-                            <option key={ch} value={ch}>
-                              {CHANNEL_LABELS[ch]}
-                            </option>
-                          ))}
-                        </select>
+
+                      <td className="col-channel">
+                        <div className="wl-select-wrap">
+                          <select
+                            className="wl-channel-select"
+                            value={item.notifyChannel}
+                            aria-label="알림 채널 선택"
+                            onChange={(e) =>
+                              onUpdateWatchMeta(item.targetId, {
+                                notifyChannel: e.target.value as 'in_app' | 'kakao' | 'sms',
+                              })
+                            }
+                          >
+                            {(['in_app', 'kakao', 'sms'] as const).map((ch) => (
+                              <option key={ch} value={ch}>
+                                {CHANNEL_LABELS[ch]}
+                              </option>
+                            ))}
+                          </select>
+                          <svg
+                            className="wl-select-chevron"
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="2.2"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="m6 9 6 6 6-6" />
+                          </svg>
+                        </div>
                       </td>
-                      <td className="align-right">
-                        <div className="row-actions">
+
+                      <td className="col-actions align-right">
+                        <div className="wl-row-actions">
                           {prop && (
-                            <button type="button" className="btn btn-soft btn-xs" onClick={() => onOpenDetail(prop)}>
+                            <button type="button" className="wl-btn-detail" onClick={() => onOpenDetail(prop)}>
                               상세
                             </button>
                           )}
-                          <button type="button" className="btn btn-ghost btn-xs" onClick={() => onRemoveWatch(item.targetId)}>
+                          <button type="button" className="wl-btn-remove" onClick={() => onRemoveWatch(item.targetId)}>
                             해제
                           </button>
                         </div>
