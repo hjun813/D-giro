@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DEMO_DOCUMENTS,
-  DEMO_PROPERTIES,
+  isTestSamplePropertyId,
   type AlertItem,
   type PointLedgerItem,
   type RegistryDocumentItem,
@@ -47,9 +46,11 @@ export default function DeunggiroApp({
   const [user, setUser] = useState<UserInfo | null>(null);
   const [authModal, setAuthModal] = useState<'login' | 'register' | null>(initialAuthModal);
 
-  const [properties, setProperties] = useState<RegistryProperty[]>(DEMO_PROPERTIES);
-  const [documents, setDocuments] = useState<RegistryDocumentItem[]>(DEMO_DOCUMENTS);
+  const [properties, setProperties] = useState<RegistryProperty[]>([]);
+  const [documents, setDocuments] = useState<RegistryDocumentItem[]>([]);
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const [testActionBusy, setTestActionBusy] = useState(false);
+  const [autoRunTestCounter, setAutoRunTestCounter] = useState(0);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
   const [pointLedger, setPointLedger] = useState<PointLedgerItem[]>([
     {
@@ -161,21 +162,8 @@ export default function DeunggiroApp({
           uploadedByMe: Boolean(d.uploaded_by_me),
         }));
 
-        setProperties((prev) => {
-          const map = new Map<string, RegistryProperty>();
-          for (const p of DEMO_PROPERTIES) map.set(p.id, p);
-          for (const p of prev) map.set(p.id, p);
-          for (const p of dbProps) map.set(p.id, p);
-          return Array.from(map.values());
-        });
-
-        setDocuments((prev) => {
-          const map = new Map<string, RegistryDocumentItem>();
-          for (const d of DEMO_DOCUMENTS) map.set(d.id, d);
-          for (const d of prev) map.set(d.id, d);
-          for (const d of dbDocs) map.set(d.id, d);
-          return Array.from(map.values());
-        });
+        setProperties(dbProps);
+        setDocuments(dbDocs);
       }
 
       if (configured && sessionData?.user) {
@@ -195,7 +183,6 @@ export default function DeunggiroApp({
 
         if (Array.isArray(monitorData?.notifications)) {
           const allPropMap = new Map<string, RegistryProperty>();
-          for (const p of DEMO_PROPERTIES) allPropMap.set(p.id, p);
           if (Array.isArray(docsData?.properties)) {
             for (const p of docsData.properties) {
               const uid = normalizePropertyUid(p.registry_unique_no || p.id.replace(/^iros:/, ''));
@@ -644,6 +631,40 @@ export default function DeunggiroApp({
     }
   }
 
+  function handleTriggerRealSampleUpload() {
+    setTab('share');
+    setAutoRunTestCounter((c) => c + 1);
+  }
+
+  async function handleDeleteTestSamples() {
+    if (supabaseConfigured && !user) {
+      setAuthModal('login');
+      showToast('예시 PDF를 삭제하려면 먼저 로그인해 주세요.');
+      return;
+    }
+
+    setTestActionBusy(true);
+    try {
+      if (supabaseConfigured && user) {
+        const res = await fetch('/api/test-samples', { method: 'DELETE' });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          showToast(data?.message || '예시 PDF를 삭제하지 못했어요.');
+          return;
+        }
+        await hydrateFromServer();
+        showToast(`예시 PDF ${data.deletedCount ?? 0}건을 Supabase에서 삭제했어요.`);
+      } else {
+        setProperties((prev) => prev.filter((p) => !isTestSamplePropertyId(p.id)));
+        setDocuments((prev) => prev.filter((d) => !isTestSamplePropertyId(d.propertyId)));
+        setWatchlist((prev) => prev.filter((w) => !isTestSamplePropertyId(w.targetId)));
+        showToast('예시 PDF를 모두 삭제했어요.');
+      }
+    } finally {
+      setTestActionBusy(false);
+    }
+  }
+
   async function handleSignOut() {
     const supabase = getSupabaseBrowserClient();
     if (supabase) await supabase.auth.signOut();
@@ -731,17 +752,24 @@ export default function DeunggiroApp({
             properties={properties}
             documents={documents}
             watchlist={watchlist}
-            onSelectProperty={(prop) => setSelectedPropertyId(prop.id)}
+            testActionBusy={testActionBusy}
+            onOpenDetail={(prop) => setSelectedPropertyId(prop.id)}
+            onToggleWatch={handleToggleWatch}
             onGoShare={() => setTab('share')}
+            onUploadTestSamples={handleTriggerRealSampleUpload}
+            onDeleteTestSamples={handleDeleteTestSamples}
           />
         )}
         {tab === 'share' && (
           <ShareTab
             isLoggedIn={Boolean(user)}
             supabaseConfigured={supabaseConfigured}
-            existingDocuments={documents}
+            hasTestSamples={properties.some((p) => isTestSamplePropertyId(p.id))}
+            testActionBusy={testActionBusy}
+            autoRunTestCounter={autoRunTestCounter}
             onRequireLogin={() => setAuthModal('login')}
             onDocumentsPublished={handleDocumentsPublished}
+            onDeleteTestSamples={handleDeleteTestSamples}
             onToast={showToast}
           />
         )}
@@ -752,7 +780,7 @@ export default function DeunggiroApp({
             watchlist={watchlist}
             canManageMonitor={canManageMonitor}
             usesSavedMonitoring={Boolean(supabaseConfigured && user)}
-            onOpenPdf={handleOpenPdfNewTab}
+            onOpenDetail={(prop) => setSelectedPropertyId(prop.id)}
             onRemoveWatch={handleRemoveWatch}
             onUpdateWatchMeta={handleUpdateWatchMeta}
             onBulkAddWatch={handleBulkAddWatch}
@@ -778,13 +806,10 @@ export default function DeunggiroApp({
         open={selectedProperty !== null}
         property={selectedProperty}
         documents={selectedPropertyDocs}
-        watchItem={selectedWatchItem}
-        watchlistCount={watchlist.length}
+        isWatched={Boolean(selectedWatchItem)}
         openingDocId={openingDocId}
-        onOpenPdfNewTab={handleOpenPdfNewTab}
+        onOpenPdfNewWindow={handleOpenPdfNewTab}
         onToggleWatch={handleToggleWatch}
-        onUpdateWatchMeta={handleUpdateWatchMeta}
-        onGoShare={() => setTab('share')}
         onClose={() => setSelectedPropertyId(null)}
       />
 

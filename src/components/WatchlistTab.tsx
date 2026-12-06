@@ -16,7 +16,7 @@ interface WatchlistTabProps {
   watchlist: WatchItem[];
   canManageMonitor: boolean;
   usesSavedMonitoring: boolean;
-  onOpenPdf: (property: RegistryProperty, doc: RegistryDocumentItem) => void;
+  onOpenDetail: (property: RegistryProperty) => void;
   onRemoveWatch: (targetId: string) => void;
   onUpdateWatchMeta: (
     targetId: string,
@@ -40,7 +40,7 @@ export default function WatchlistTab({
   watchlist,
   canManageMonitor,
   usesSavedMonitoring,
-  onOpenPdf,
+  onOpenDetail,
   onRemoveWatch,
   onUpdateWatchMeta,
   onBulkAddWatch,
@@ -201,8 +201,8 @@ export default function WatchlistTab({
             <button type="button" className="btn btn-primary" onClick={onGoSearch}>
               등기 검색에서 물건 추가
             </button>
-            <button type="button" className="btn btn-secondary" onClick={handleLoadSamplePortfolio}>
-              샘플 물건 8건 일괄 체험하기
+            <button type="button" className="btn btn-secondary" onClick={() => setBulkOpen(true)}>
+              고유번호 일괄 등록
             </button>
           </div>
         </div>
@@ -299,9 +299,9 @@ export default function WatchlistTab({
                       </td>
                       <td className="align-right">
                         <div className="row-actions">
-                          {prop && latestDoc && (
-                            <button type="button" className="btn btn-soft btn-xs" onClick={() => onOpenPdf(prop, latestDoc)}>
-                              PDF
+                          {prop && (
+                            <button type="button" className="btn btn-soft btn-xs" onClick={() => onOpenDetail(prop)}>
+                              상세
                             </button>
                           )}
                           <button type="button" className="btn btn-ghost btn-xs" onClick={() => onRemoveWatch(item.targetId)}>

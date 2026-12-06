@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import {
-  formatKoreanMoney,
   formatKstDateTime,
+  isTestSamplePropertyId,
   type RegistryDocumentItem,
   type RegistryProperty,
   type WatchItem,
@@ -14,23 +14,35 @@ interface SearchTabProps {
   properties: RegistryProperty[];
   documents: RegistryDocumentItem[];
   watchlist: WatchItem[];
-  onSelectProperty: (property: RegistryProperty) => void;
+  testActionBusy: boolean;
+  onOpenDetail: (property: RegistryProperty) => void;
+  onToggleWatch: (property: RegistryProperty) => void;
   onGoShare: () => void;
+  onUploadTestSamples: () => void;
+  onDeleteTestSamples: () => void;
 }
 
-const QUICK_KEYWORDS = ['강남', '반포', '여의도', '잠실', '성수', '목동'];
+const QUICK_SEARCH_TERMS = ['강남', '반포', '여의도', '잠실', '성수', '목동'];
 
 export default function SearchTab({
   properties,
   documents,
   watchlist,
-  onSelectProperty,
+  testActionBusy,
+  onOpenDetail,
+  onToggleWatch,
   onGoShare,
+  onUploadTestSamples,
+  onDeleteTestSamples,
 }: SearchTabProps) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | '집합건물' | '건물' | '토지'>('all');
 
   const watchedSet = useMemo(() => new Set(watchlist.map((w) => w.targetId)), [watchlist]);
+  const hasTestSamples = useMemo(
+    () => properties.some((p) => isTestSamplePropertyId(p.id)),
+    [properties],
+  );
 
   const docsByProperty = useMemo(() => {
     const map = new Map<string, RegistryDocumentItem[]>();
@@ -76,17 +88,18 @@ export default function SearchTab({
 
   return (
     <div className="page-container">
-      <section className="hero-search">
+      <section className="hero-search hero-search-featured">
         <div className="hero-copy">
-          <h1>공유된 등기부등본을 바로 확인하세요</h1>
+          <span className="hero-eyebrow">등기부등본 공유 · 변동 알림</span>
+          <h1>등기부등본, 주소나 고유번호로 바로 찾으세요</h1>
           <p>
-            이미 발급된 등기 PDF를 열어 수수료를 아끼고, 관심 물건에 변동이 생기면 즉시 알림을 받으세요.
+            이미 공유된 등기 PDF를 확인해 열람 수수료를 아끼고, 관심 물건에 변동이 생기면 즉시 알림을 받으세요.
           </p>
         </div>
 
-        <div className="search-box-wrap">
-          <div className="search-box">
-            <svg className="search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+        <form className="search-box-wrap" onSubmit={(e) => e.preventDefault()}>
+          <div className="search-box search-box-hero">
+            <svg className="search-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" aria-hidden="true">
               <circle cx="11" cy="11" r="7" />
               <path d="m20 20-3.5-3.5" />
             </svg>
@@ -94,7 +107,7 @@ export default function SearchTab({
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="주소, 건물명, 동·호수 또는 부동산 고유번호(예: 1101-2024-004128) 검색"
+              placeholder="주소, 건물명, 동·호수 또는 부동산 고유번호 입력 (예: 반포, 1146-2024-001001)"
               aria-label="등기 검색"
             />
             {query && (
@@ -102,21 +115,52 @@ export default function SearchTab({
                 ×
               </button>
             )}
+            <button type="submit" className="search-submit-btn">
+              검색
+            </button>
           </div>
 
-          <div className="quick-chips">
-            <span className="quick-chips-label">빠른 검색</span>
-            {QUICK_KEYWORDS.map((word) => (
-              <button
-                key={word}
-                type="button"
-                className={`chip ${query === word ? 'is-active' : ''}`}
-                onClick={() => setQuery(query === word ? '' : word)}
-              >
-                {word}
-              </button>
-            ))}
+          <div className="hero-sub-row">
+            <div className="quick-chips">
+              <span className="quick-chips-label-dark">빠른 검색</span>
+              {QUICK_SEARCH_TERMS.map((word) => (
+                <button
+                  key={word}
+                  type="button"
+                  className={`chip-dark ${query === word ? 'is-active' : ''}`}
+                  onClick={() => setQuery(query === word ? '' : word)}
+                >
+                  {word}
+                </button>
+              ))}
+            </div>
+            <span className="hero-stat-pill">현재 공유 등기 {properties.length}건</span>
           </div>
+        </form>
+      </section>
+
+      <section className="test-bar" aria-label="테스트용 예시 PDF 도구">
+        <div className="test-bar-info">
+          <span className="badge badge-neutral">실제 등록 테스트</span>
+          <span>대법원 양식 예시 PDF 10건을 실제 파싱·등록 기능으로 올리거나 일괄 삭제할 수 있습니다.</span>
+        </div>
+        <div className="test-bar-actions">
+          <button
+            type="button"
+            className="btn btn-soft btn-sm"
+            disabled={testActionBusy}
+            onClick={onUploadTestSamples}
+          >
+            {testActionBusy ? '처리 중...' : '예시 PDF 10건 올리기'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            disabled={testActionBusy || !hasTestSamples}
+            onClick={onDeleteTestSamples}
+          >
+            예시 PDF 삭제하기
+          </button>
         </div>
       </section>
 
@@ -137,44 +181,51 @@ export default function SearchTab({
             ))}
           </div>
           <div className="toolbar-right">
-            <span className="result-count">공유 등기 <strong>{filtered.length}</strong>건</span>
-            <button type="button" className="btn btn-soft btn-sm" onClick={onGoShare}>
-              + 등기 PDF 공유하고 +{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit} 받기
+            <span className="result-count">검색 결과 <strong>{filtered.length}</strong>건</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={onGoShare}>
+              + 등기 PDF 공유 (+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit})
             </button>
           </div>
         </div>
 
         {filtered.length === 0 ? (
           <div className="empty-card">
-            <h3>찾으시는 등기부등본이 아직 공유되지 않았어요</h3>
-            <p>보유 중인 등기 PDF를 먼저 공유해 주시면 +{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}가 적립됩니다.</p>
-            <button type="button" className="btn btn-primary" onClick={onGoShare}>
-              등기 PDF 공유하기
-            </button>
+            <h3>{properties.length === 0 ? '아직 등록된 등기부등본이 없어요' : '검색 결과가 없어요'}</h3>
+            <p>
+              {properties.length === 0
+                ? '실제 등기부등본 PDF를 공유하거나, 위 [예시 PDF 10건 올리기] 버튼으로 바로 테스트해 보세요.'
+                : '다른 주소·건물명·고유번호로 검색하거나 새 등기 PDF를 공유해 보세요.'}
+            </p>
+            <div className="empty-actions">
+              <button type="button" className="btn btn-primary" onClick={onGoShare}>
+                등기 PDF 공유하기
+              </button>
+              {properties.length === 0 && (
+                <button type="button" className="btn btn-secondary" disabled={testActionBusy} onClick={onUploadTestSamples}>
+                  예시 PDF 10건 올리기
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <div className="property-grid">
             {filtered.map(({ property, latestDoc, docCount }) => {
               const watched = watchedSet.has(property.id);
+              const isTestSample = isTestSamplePropertyId(property.id);
               return (
                 <article
                   key={property.id}
-                  className="property-card is-clickable"
-                  role="button"
-                  tabIndex={0}
-                  onClick={() => onSelectProperty(property)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectProperty(property);
-                    }
-                  }}
+                  className="property-card property-card-clickable"
+                  onClick={() => onOpenDetail(property)}
                 >
                   <div className="property-card-top">
                     <div className="card-badges">
                       <span className="badge badge-info">{property.propertyType}</span>
-                      {watched && <span className="badge badge-success">알림 구독 중</span>}
-                      {latestDoc?.source === 'supabase' && <span className="badge badge-success">실제 공유 PDF</span>}
+                      {isTestSample ? (
+                        <span className="badge badge-neutral">예시 PDF</span>
+                      ) : (
+                        <span className="badge badge-success">공유 PDF</span>
+                      )}
                       {latestDoc?.riskFlags && latestDoc.riskFlags.length > 0 && (
                         <span className="badge badge-danger">{latestDoc.riskFlags.join(', ')}</span>
                       )}
@@ -188,34 +239,34 @@ export default function SearchTab({
                   </h3>
                   <p className="property-address">{property.address}</p>
 
-                  {latestDoc ? (
-                    <div className="property-meta-grid">
-                      <div>
-                        <span className="meta-label">최신 발급일</span>
-                        <strong className="meta-value">{formatKstDateTime(latestDoc.issuedAt)}</strong>
-                      </div>
-                      <div>
-                        <span className="meta-label">소유자</span>
-                        <strong className="meta-value">{latestDoc.ownerMasked || '미확인'}</strong>
-                      </div>
-                      <div>
-                        <span className="meta-label">채권최고액</span>
-                        <strong className="meta-value">{formatKoreanMoney(latestDoc.mortgageAmount)}</strong>
-                      </div>
-                      <div>
-                        <span className="meta-label">공유 이력</span>
-                        <strong className="meta-value">{docCount}건</strong>
-                      </div>
+                  <div className="property-clean-meta">
+                    <div>
+                      <span className="meta-label">최신 발급일시</span>
+                      <strong className="meta-value">
+                        {latestDoc ? formatKstDateTime(latestDoc.issuedAt) : '등록 전'}
+                      </strong>
                     </div>
-                  ) : (
-                    <p className="property-empty-doc">아직 등록된 공유 PDF가 없습니다.</p>
-                  )}
+                    <div>
+                      <span className="meta-label">공유 등본</span>
+                      <strong className="meta-value">{docCount}건 · PDF 원문</strong>
+                    </div>
+                  </div>
 
-                  <div className="property-card-footer">
-                    <span className="property-card-hint">
-                      {latestDoc ? `공유 등기 ${docCount}건 · 알림 설정` : '상세 정보 · 변동 알림 설정'}
-                    </span>
-                    <span className="property-card-cta">상세 보기 →</span>
+                  <div className="property-card-actions" onClick={(e) => e.stopPropagation()}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => onOpenDetail(property)}
+                    >
+                      상세 보기
+                    </button>
+                    <button
+                      type="button"
+                      className={watched ? 'btn btn-secondary is-active' : 'btn btn-secondary'}
+                      onClick={() => onToggleWatch(property)}
+                    >
+                      {watched ? '알림 구독 중' : '변동 알림 켜기'}
+                    </button>
                   </div>
                 </article>
               );
