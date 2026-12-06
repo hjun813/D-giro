@@ -16,6 +16,7 @@ interface WatchlistTabProps {
   watchlist: WatchItem[];
   canManageMonitor: boolean;
   usesSavedMonitoring: boolean;
+  checkingMonitoring: boolean;
   onOpenDetail: (property: RegistryProperty) => void;
   onRemoveWatch: (targetId: string) => void;
   onUpdateWatchMeta: (
@@ -40,6 +41,7 @@ export default function WatchlistTab({
   watchlist,
   canManageMonitor,
   usesSavedMonitoring,
+  checkingMonitoring,
   onOpenDetail,
   onRemoveWatch,
   onUpdateWatchMeta,
@@ -144,10 +146,15 @@ export default function WatchlistTab({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={watchlist.length === 0}
+            disabled={watchlist.length === 0 || checkingMonitoring}
             onClick={onRunMonitoringCheck}
           >
-            {usesSavedMonitoring ? '확인 내역 새로고침' : '변동 확인 체험'}
+            {checkingMonitoring ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                <span>확인 중...</span>
+              </>
+            ) : usesSavedMonitoring ? '확인 내역 새로고침' : '변동 확인 체험'}
           </button>
         </div>
       </section>

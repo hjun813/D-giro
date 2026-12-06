@@ -22,6 +22,7 @@ import AuthModal from './AuthModal';
 import PropertyDetailModal from './PropertyDetailModal';
 import SearchTab from './SearchTab';
 import ShareTab from './ShareTab';
+import TutorialModal from './TutorialModal';
 import WatchlistTab from './WatchlistTab';
 
 export type AppTab = 'search' | 'share' | 'watchlist' | 'activity';
@@ -49,18 +50,15 @@ export default function DeunggiroApp({
   const [properties, setProperties] = useState<RegistryProperty[]>([]);
   const [documents, setDocuments] = useState<RegistryDocumentItem[]>([]);
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [watchBusy, setWatchBusy] = useState(false);
+  const [checkingMonitoring, setCheckingMonitoring] = useState(false);
   const [testActionBusy, setTestActionBusy] = useState(false);
   const [autoRunTestCounter, setAutoRunTestCounter] = useState(0);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialNewSignup, setTutorialNewSignup] = useState(false);
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
-  const [pointLedger, setPointLedger] = useState<PointLedgerItem[]>([
-    {
-      id: 'welcome-init',
-      delta: POINTS_CONFIG.welcomeBonus,
-      reason: 'welcome',
-      note: '신규 체험 웰컴 포인트',
-      createdAt: new Date().toISOString(),
-    },
-  ]);
+  const [pointLedger, setPointLedger] = useState<PointLedgerItem[]>([]);
   const [viewedDocIds, setViewedDocIds] = useState<string[]>([]);
   const [dailyViewTracker, setDailyViewTracker] = useState<{ dateKey: string; count: number }>(() => ({
     dateKey: getKstDateKey(),
@@ -186,6 +184,18 @@ export default function DeunggiroApp({
       }
 
       if (configured && sessionData?.user) {
+        // 첫 가입/첫 로그인 회원이면 튜토리얼 자동 1회 표시
+        try {
+          const seenKey = `deunggiro-tutorial-seen:${sessionData.user.id}`;
+          if (!window.localStorage.getItem(seenKey)) {
+            window.localStorage.setItem(seenKey, '1');
+            setTutorialNewSignup(true);
+            setTutorialOpen(true);
+          }
+        } catch {
+          // ignore
+        }
+
         const [watchRes, monitorRes] = await Promise.all([
           fetch('/api/watchlist', { cache: 'no-store' }),
           fetch('/api/monitor/notifications', { cache: 'no-store' }),
@@ -287,9 +297,12 @@ export default function DeunggiroApp({
         }
         return monitorRes.ok;
       }
+      setPointLedger([]);
       return true;
     } catch {
       return false;
+    } finally {
+      setInitialLoading(false);
     }
   }, []);
 
@@ -402,6 +415,7 @@ export default function DeunggiroApp({
     const charge = nextWatched ? calculateWatchlistCharge(watchlist.length, 1) : { freeCount: 0, paidCount: 0, totalCost: 0 };
 
     if (supabaseConfigured && user) {
+      setWatchBusy(true);
       try {
         const res = await fetch('/api/watchlist', {
           method: 'PUT',
@@ -416,6 +430,8 @@ export default function DeunggiroApp({
       } catch {
         showToast('네트워크 오류가 발생했어요.');
         return;
+      } finally {
+        setWatchBusy(false);
       }
     }
 
@@ -567,8 +583,13 @@ export default function DeunggiroApp({
   async function handleRunMonitoringCheck() {
     if (watchlist.length === 0) return;
     if (supabaseConfigured && user) {
-      const loaded = await hydrateFromServer();
-      showToast(loaded ? '저장된 변동 확인 내역을 불러왔어요.' : '변동 확인 내역을 불러오지 못했어요.');
+      setCheckingMonitoring(true);
+      try {
+        const loaded = await hydrateFromServer();
+        showToast(loaded ? '저장된 변동 확인 내역을 불러왔어요.' : '변동 확인 내역을 불러오지 못했어요.');
+      } finally {
+        setCheckingMonitoring(false);
+      }
       return;
     }
     const now = new Date().toISOString();
@@ -691,11 +712,15 @@ export default function DeunggiroApp({
     setCanManageMonitor(false);
     setWatchlist([]);
     setAlerts([]);
+    setPointLedger([]);
     showToast('로그아웃했어요.');
   }
 
+  const isAnyLoading = initialLoading || testActionBusy || watchBusy || checkingMonitoring || openingDocId !== null;
+
   return (
     <div className="app-shell">
+      {isAnyLoading && <div className="global-progress-bar" role="progressbar" aria-label="작업 처리 중" />}
       <header className="topbar">
         <div className="topbar-inner">
           <button type="button" className="brand-btn" onClick={() => setTab('search')} aria-label="등기로 홈">
@@ -738,12 +763,27 @@ export default function DeunggiroApp({
           <div className="topbar-right">
             <button
               type="button"
-              className="points-chip"
-              onClick={() => setTab('activity')}
-              title="내 포인트 내역 보기"
+              className="btn-help-circle"
+              onClick={() => {
+                setTutorialNewSignup(false);
+                setTutorialOpen(true);
+              }}
+              title="서비스 이용 가이드 보기"
+              aria-label="서비스 이용 가이드 보기"
             >
-              {pointsBalance.toLocaleString('ko-KR')}{POINTS_CONFIG.unit}
+              ?
             </button>
+
+            {user && (
+              <button
+                type="button"
+                className="points-chip"
+                onClick={() => setTab('activity')}
+                title="내 포인트 내역 보기"
+              >
+                {pointsBalance.toLocaleString('ko-KR')}{POINTS_CONFIG.unit}
+              </button>
+            )}
 
             {user ? (
               <div className="user-menu">
@@ -771,6 +811,7 @@ export default function DeunggiroApp({
             properties={properties}
             documents={documents}
             watchlist={watchlist}
+            initialLoading={initialLoading}
             testActionBusy={testActionBusy}
             onOpenDetail={(prop) => setSelectedPropertyId(prop.id)}
             onToggleWatch={handleToggleWatch}
@@ -799,6 +840,7 @@ export default function DeunggiroApp({
             watchlist={watchlist}
             canManageMonitor={canManageMonitor}
             usesSavedMonitoring={Boolean(supabaseConfigured && user)}
+            checkingMonitoring={checkingMonitoring}
             onOpenDetail={(prop) => setSelectedPropertyId(prop.id)}
             onRemoveWatch={handleRemoveWatch}
             onUpdateWatchMeta={handleUpdateWatchMeta}
@@ -809,12 +851,14 @@ export default function DeunggiroApp({
         )}
         {tab === 'activity' && (
           <ActivityTab
+            isLoggedIn={Boolean(user)}
             alerts={alerts}
             pointsBalance={pointsBalance}
             pointLedger={pointLedger}
             dailyViewsUsed={dailyViewTracker.dateKey === getKstDateKey() ? dailyViewTracker.count : 0}
             watchlistCount={watchlist.length}
             onMarkAllAlertsRead={handleMarkAllAlertsRead}
+            onRequireLogin={() => setAuthModal('login')}
             onGoShare={() => setTab('share')}
             onGoWatchlist={() => setTab('watchlist')}
           />
@@ -827,9 +871,17 @@ export default function DeunggiroApp({
         documents={selectedPropertyDocs}
         isWatched={Boolean(selectedWatchItem)}
         openingDocId={openingDocId}
+        watchBusy={watchBusy}
         onOpenPdfNewWindow={handleOpenPdfNewTab}
         onToggleWatch={handleToggleWatch}
         onClose={() => setSelectedPropertyId(null)}
+      />
+
+      <TutorialModal
+        open={tutorialOpen}
+        isNewSignup={tutorialNewSignup}
+        onClose={() => setTutorialOpen(false)}
+        onGoTab={(nextTab) => setTab(nextTab)}
       />
 
       <AuthModal
@@ -837,9 +889,15 @@ export default function DeunggiroApp({
         initialMode={authModal || 'login'}
         supabaseConfigured={supabaseConfigured}
         onClose={() => setAuthModal(null)}
-        onSuccess={() => {
+        onSuccess={(mode) => {
           void hydrateFromServer();
-          showToast('로그인되었어요.');
+          if (mode === 'register') {
+            setTutorialNewSignup(true);
+            setTutorialOpen(true);
+            showToast('회원가입을 환영합니다! 이용 가이드를 확인해 보세요.');
+          } else {
+            showToast('로그인되었어요.');
+          }
         }}
       />
 

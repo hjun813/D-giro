@@ -14,6 +14,7 @@ interface SearchTabProps {
   properties: RegistryProperty[];
   documents: RegistryDocumentItem[];
   watchlist: WatchItem[];
+  initialLoading: boolean;
   testActionBusy: boolean;
   onOpenDetail: (property: RegistryProperty) => void;
   onToggleWatch: (property: RegistryProperty) => void;
@@ -28,6 +29,7 @@ export default function SearchTab({
   properties,
   documents,
   watchlist,
+  initialLoading,
   testActionBusy,
   onOpenDetail,
   onToggleWatch,
@@ -151,7 +153,12 @@ export default function SearchTab({
             disabled={testActionBusy}
             onClick={onUploadTestSamples}
           >
-            {testActionBusy ? '처리 중...' : '예시 PDF 10건 올리기'}
+            {testActionBusy ? (
+              <>
+                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                <span>처리 중...</span>
+              </>
+            ) : '예시 PDF 10건 올리기'}
           </button>
           <button
             type="button"
@@ -159,7 +166,12 @@ export default function SearchTab({
             disabled={testActionBusy || !hasTestSamples}
             onClick={onDeleteTestSamples}
           >
-            예시 PDF 삭제하기
+            {testActionBusy ? (
+              <>
+                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                <span>삭제 중...</span>
+              </>
+            ) : '예시 PDF 삭제하기'}
           </button>
         </div>
       </section>
@@ -188,7 +200,12 @@ export default function SearchTab({
           </div>
         </div>
 
-        {filtered.length === 0 ? (
+        {initialLoading ? (
+          <div className="loading-card" role="status" aria-live="polite">
+            <div className="spinner" aria-hidden="true" />
+            <p>공유된 등기부등본 목록을 불러오는 중입니다...</p>
+          </div>
+        ) : filtered.length === 0 ? (
           <div className="empty-card">
             <h3>{properties.length === 0 ? '아직 등록된 등기부등본이 없어요' : '검색 결과가 없어요'}</h3>
             <p>
