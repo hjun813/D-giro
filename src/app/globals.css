@@ -4449,3 +4449,306 @@ body {
     border-bottom: 1px solid #f2f4f6;
   }
 }
+
+/* =========================================================
+   Table Wrapping Fix, GNB Focus Polish & Unified #3182F6
+   ========================================================= */
+:root {
+  --proptech-blue: #3182f6;
+  --proptech-blue-hover: #1b64da;
+  --action-primary: #3182f6;
+  --action-hover: #1b64da;
+  --action-soft: #e8f3ff;
+}
+
+.btn-primary,
+.gnb-cta-btn,
+.integrated-submit-btn,
+.pm-pdf-cta {
+  background: #3182f6;
+}
+
+.btn-primary:hover:not(:disabled),
+.gnb-cta-btn:hover,
+.integrated-submit-btn:hover,
+.pm-pdf-cta:hover:not(:disabled) {
+  background: #1b64da;
+}
+
+.rc-open-link,
+.pm-history-link,
+.suggest-link:hover,
+.suggest-link.is-active,
+.account-dropdown-points {
+  color: #3182f6;
+}
+
+.pm-type-label,
+.pm-ver-badge.is-latest {
+  background: #e8f3ff;
+  color: #3182f6;
+}
+
+/* 1. GNB Active Tab — No Browser Black Focus Box */
+.gnb-tab {
+  outline: none;
+  border: 0;
+  box-shadow: none;
+}
+
+.gnb-tab:focus {
+  outline: none;
+}
+
+.gnb-tab:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px rgba(49, 130, 246, 0.3);
+  border-radius: 6px;
+}
+
+/* 5. Summary Strip Clean Rounded Bottom Indicator */
+.wl-summary-strip {
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.wl-stat-cell {
+  outline: none;
+}
+
+.wl-stat-cell:focus-visible {
+  box-shadow: inset 0 0 0 2px rgba(49, 130, 246, 0.3);
+}
+
+.wl-stat-cell.is-active::after {
+  left: 14px;
+  right: 14px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+}
+
+/* 4. Refresh Utility Button Icon Spin */
+.icon-spin {
+  animation: spin 0.8s linear infinite;
+}
+
+/* 2. Watchlist Table Column Widths & No-Wrap Protection */
+.wl-table-card {
+  padding: 18px 20px;
+}
+
+.wl-table th {
+  white-space: nowrap;
+  color: #6b7684;
+  font-size: 12.5px;
+  padding: 10px 12px;
+}
+
+.wl-table td {
+  padding: 14px 12px;
+  vertical-align: middle;
+}
+
+.wl-table .col-property {
+  min-width: 230px;
+}
+
+.wl-table .col-memo {
+  min-width: 175px;
+  width: 210px;
+}
+
+.wl-table .col-doc,
+.wl-table .col-status,
+.wl-table .col-channel,
+.wl-table .col-actions {
+  white-space: nowrap;
+}
+
+.wl-prop-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #191f28;
+  line-height: 1.35;
+}
+
+.wl-prop-addr {
+  font-size: 12.5px;
+  color: #6b7684;
+  margin-top: 2px;
+  line-height: 1.35;
+}
+
+.wl-prop-uid {
+  display: inline-block;
+  font-size: 11.5px;
+  color: #8b95a1;
+  margin-top: 3px;
+  white-space: nowrap;
+}
+
+/* 3. Inline Memo Input with Hover Pencil */
+.wl-memo-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.wl-memo-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 28px 0 10px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #191f28;
+  transition: background 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.wl-memo-input::placeholder {
+  color: #9aa3ae;
+}
+
+.wl-memo-wrap:hover .wl-memo-input {
+  background: #f2f4f6;
+}
+
+.wl-memo-input:focus {
+  background: #ffffff;
+  border-color: #3182f6;
+  box-shadow: 0 0 0 3px rgba(49, 130, 246, 0.14);
+  outline: none;
+}
+
+.wl-memo-pencil {
+  position: absolute;
+  right: 9px;
+  color: #9aa3ae;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.wl-memo-wrap:hover .wl-memo-pencil,
+.wl-memo-input:focus + .wl-memo-pencil {
+  opacity: 1;
+}
+
+.wl-memo-input:focus + .wl-memo-pencil {
+  color: #3182f6;
+}
+
+/* Doc & Status Cells */
+.wl-doc-cell,
+.wl-status-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.wl-doc-date {
+  font-size: 13px;
+  font-weight: 500;
+  color: #333d4b;
+  white-space: nowrap;
+}
+
+.wl-muted-nowrap {
+  font-size: 12.5px;
+  color: #8b95a1;
+  white-space: nowrap;
+}
+
+.wl-status-sub {
+  font-size: 11.5px;
+  color: #8b95a1;
+  white-space: nowrap;
+}
+
+/* Custom Channel Select */
+.wl-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.wl-channel-select {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  height: 34px;
+  padding: 0 30px 0 10px;
+  border-radius: 8px;
+  border: 1px solid #e5e8eb;
+  background: #ffffff;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #333d4b;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s ease;
+}
+
+.wl-channel-select:hover,
+.wl-channel-select:focus {
+  border-color: #cbd5e1;
+  outline: none;
+}
+
+.wl-select-chevron {
+  position: absolute;
+  right: 9px;
+  color: #6b7684;
+  pointer-events: none;
+}
+
+/* Management Actions (Never Wrap Vertically) */
+.wl-row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.wl-btn-detail {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 7px;
+  border: 0;
+  background: #e8f3ff;
+  color: #3182f6;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.wl-btn-detail:hover {
+  background: #d8e9ff;
+}
+
+.wl-btn-remove {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: #8b95a1;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.wl-btn-remove:hover {
+  background: #fef2f2;
+  color: #e11d48;
+}
