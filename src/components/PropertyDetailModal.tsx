@@ -7,6 +7,7 @@ import {
   type RegistryProperty,
 } from '@/lib/demo-catalog';
 import { POINTS_CONFIG } from '@/lib/points-config';
+import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
 
 interface PropertyDetailModalProps {
   open: boolean;
@@ -18,6 +19,34 @@ interface PropertyDetailModalProps {
   onOpenPdfNewWindow: (property: RegistryProperty, doc: RegistryDocumentItem) => void;
   onToggleWatch: (property: RegistryProperty) => void;
   onClose: () => void;
+}
+
+function cleanDisplayAddress(address: string, buildingName: string): string {
+  if (!address) return '상세 주소는 PDF 원문에서 확인하세요';
+  const baseName = buildingName.split(' ')[0]?.trim();
+  if (baseName && baseName.length >= 2 && address.includes(baseName)) {
+    return address.replace(baseName, '').replace(/\s+/g, ' ').trim();
+  }
+  return address;
+}
+
+function summarizeRights(doc: RegistryDocumentItem | null): { text: string; tone: 'danger' | 'neutral' | 'clean' } {
+  if (!doc) return { text: '공유된 등본 없음', tone: 'neutral' };
+  const hasRisk = doc.riskFlags && doc.riskFlags.length > 0;
+  const hasMortgage = Boolean(doc.mortgageAmount && doc.mortgageAmount > 0);
+  const mortgageLabel = doc.rankLabel || (hasMortgage ? '근저당권 1건' : '');
+
+  if (hasRisk) {
+    const riskText = `${doc.riskFlags.join('·')} 감지`;
+    return {
+      text: mortgageLabel ? `${riskText} · ${mortgageLabel}` : riskText,
+      tone: 'danger',
+    };
+  }
+  if (hasMortgage) {
+    return { text: `${mortgageLabel} · 압류 없음`, tone: 'neutral' };
+  }
+  return { text: '근저당 없음 · 갑구/을구 포함', tone: 'clean' };
 }
 
 export default function PropertyDetailModal({
@@ -33,8 +62,11 @@ export default function PropertyDetailModal({
 }: PropertyDetailModalProps) {
   const [copied, setCopied] = useState(false);
 
+  useBodyScrollLock(open);
+
   useEffect(() => {
     if (!open) return;
+    setCopied(false);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -47,6 +79,9 @@ export default function PropertyDetailModal({
   const sortedDocs = [...documents].sort((a, b) => (b.issuedAt || '').localeCompare(a.issuedAt || ''));
   const latestDoc = sortedDocs[0] || null;
   const isOpeningLatest = Boolean(latestDoc && openingDocId === latestDoc.id);
+  const rights = summarizeRights(latestDoc);
+  const displayAddress = cleanDisplayAddress(property.address, property.buildingName);
+  const titleSummary = [property.areaText, property.structure].filter(Boolean).join(' · ');
 
   async function handleCopyUniqueNo() {
     if (!property?.registryUniqueNo) return;
@@ -67,154 +102,107 @@ export default function PropertyDetailModal({
       aria-labelledby="detail-modal-title"
       onClick={onClose}
     >
-      <div className="detail-modal detail-modal-v2" onClick={(e) => e.stopPropagation()}>
-        <header className="detail-hero-header">
-          <div className="detail-title-group">
-            <div className="detail-badges">
-              <span className="badge badge-info">{property.propertyType}</span>
-              {isWatched && <span className="badge badge-success">변동 알림 구독 중</span>}
-              {latestDoc?.riskFlags && latestDoc.riskFlags.length > 0 && (
-                <span className="badge badge-danger">키워드 감지: {latestDoc.riskFlags.join(', ')}</span>
-              )}
+      <div className="pm-modal" onClick={(e) => e.stopPropagation()}>
+        {/* 1. Fixed Header */}
+        <header className="pm-header">
+          <div className="pm-header-text">
+            <div className="pm-header-tags">
+              <span className="pm-type-label">{property.propertyType}</span>
+              {isWatched && <span className="pm-watch-pill">변동 알림 중</span>}
             </div>
-            <h2 id="detail-modal-title" className="detail-title">
+            <h2 id="detail-modal-title" className="pm-title">
               {property.buildingName}
               {property.unitName ? ` ${property.unitName}` : ''}
             </h2>
-            <p className="detail-address">{property.address || '상세 주소는 PDF 원문에서 확인하세요'}</p>
+            <p className="pm-address">{displayAddress}</p>
           </div>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label="닫기">
+          <button type="button" className="pm-close-btn" onClick={onClose} aria-label="닫기">
             ×
           </button>
         </header>
 
-        <div className="detail-body">
-          {/* 핵심 정보 2x2 메트릭 타일 (파싱 오차 없는 정확한 정보만) */}
-          <section className="detail-metrics-grid" aria-label="핵심 등기 정보">
-            <div className="detail-metric-tile">
-              <span className="detail-metric-label">부동산 고유번호</span>
-              <div className="detail-metric-row">
-                <strong className="detail-metric-val mono-num">{property.registryUniqueNo || '미확인'}</strong>
+        {/* 2. Scrollable Body */}
+        <div className="pm-body">
+          {/* Clean Key-Value List (Single White Surface) */}
+          <dl className="pm-kv-list">
+            <div className="pm-kv-row">
+              <dt>권리 요약</dt>
+              <dd>
+                <span className={`pm-rights-badge pm-rights-${rights.tone}`}>
+                  {rights.text}
+                </span>
+              </dd>
+            </div>
+
+            <div className="pm-kv-row">
+              <dt>부동산 고유번호</dt>
+              <dd className="pm-uid-cell">
+                <span className="tabular">{property.registryUniqueNo || '미확인'}</span>
                 {property.registryUniqueNo && (
-                  <button type="button" className="btn-chip-copy" onClick={handleCopyUniqueNo}>
-                    {copied ? '복사됨' : '복사'}
+                  <button
+                    type="button"
+                    className={`pm-copy-btn ${copied ? 'is-copied' : ''}`}
+                    onClick={handleCopyUniqueNo}
+                    aria-label="고유번호 복사"
+                  >
+                    {copied ? (
+                      <>
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" aria-hidden="true">
+                          <polyline points="20 6 9 17 4 12" />
+                        </svg>
+                        <span>복사됨</span>
+                      </>
+                    ) : (
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                      </svg>
+                    )}
                   </button>
                 )}
-              </div>
+              </dd>
             </div>
 
-            <div className="detail-metric-tile">
-              <span className="detail-metric-label">최신 등본 발급일시</span>
-              <strong className="detail-metric-val">
+            <div className="pm-kv-row">
+              <dt>최신 발급일시</dt>
+              <dd className="tabular">
                 {latestDoc ? formatKstDateTime(latestDoc.issuedAt) : '등록된 등본 없음'}
-              </strong>
+              </dd>
             </div>
 
-            <div className="detail-metric-tile">
-              <span className="detail-metric-label">공유된 등본 버전</span>
-              <strong className="detail-metric-val">{sortedDocs.length}건</strong>
+            <div className="pm-kv-row">
+              <dt>표제부 요약</dt>
+              <dd>{titleSummary || 'PDF 원문에서 확인'}</dd>
             </div>
+          </dl>
 
-            <div className="detail-metric-tile">
-              <span className="detail-metric-label">표제부 요약</span>
-              <strong className="detail-metric-val">
-                {[property.areaText, property.structure].filter(Boolean).join(' · ') || 'PDF 원문 참고'}
-              </strong>
-            </div>
-          </section>
-
-          {/* 원문 PDF 메인 액션 카드 */}
-          <section className="detail-pdf-cta detail-pdf-cta-v2">
-            <div className="detail-pdf-cta-top">
-              <div className="pdf-icon-badge" aria-hidden="true">PDF</div>
-              <div className="detail-pdf-cta-copy">
-                <h3>등기부등본 원문 PDF 확인</h3>
-                <p>
-                  갑구(소유권) · 을구(근저당·전세권 등)의 정확한 권리관계는 새 창에서 <strong>PDF 원문</strong>을 직접 확인하세요.
-                </p>
-              </div>
-            </div>
-
-            <div className="detail-pdf-cta-actions">
-              {latestDoc ? (
-                <button
-                  type="button"
-                  className="btn btn-primary btn-lg"
-                  disabled={isOpeningLatest}
-                  onClick={() => onOpenPdfNewWindow(property, latestDoc)}
-                >
-                  {isOpeningLatest ? (
-                    <>
-                      <span className="btn-spinner" aria-hidden="true" />
-                      <span>PDF 여는 중...</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>등기부등본 PDF 보기</span>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                        <polyline points="15 3 21 3 21 9" />
-                        <line x1="10" y1="14" x2="21" y2="3" />
-                      </svg>
-                    </>
-                  )}
-                </button>
-              ) : (
-                <div className="alert-box alert-warning">아직 등록된 등기부등본 PDF가 없습니다.</div>
-              )}
-
-              <button
-                type="button"
-                className={isWatched ? 'btn btn-secondary btn-lg is-active' : 'btn btn-secondary btn-lg'}
-                disabled={watchBusy}
-                onClick={() => onToggleWatch(property)}
-              >
-                {watchBusy ? (
-                  <>
-                    <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
-                    <span>처리 중...</span>
-                  </>
-                ) : isWatched ? (
-                  '변동 알림 구독 중'
-                ) : (
-                  `변동 알림 켜기 (${POINTS_CONFIG.freeWatchlistCount}건 무료)`
-                )}
-              </button>
-            </div>
-          </section>
-
-          {/* 공유 이력 */}
+          {/* Lightweight Shared History */}
           {sortedDocs.length > 0 && (
-            <section className="detail-versions">
-              <div className="detail-versions-head">
-                <h4>공유된 등본 이력 ({sortedDocs.length}건)</h4>
+            <section className={`pm-history ${sortedDocs.length === 1 ? 'is-single' : ''}`}>
+              <div className="pm-history-head">
+                <h3>공유된 등본 이력 ({sortedDocs.length}건)</h3>
                 <span>발급일시 최신순</span>
               </div>
-              <ul className="version-list">
+              <ul className="pm-history-list">
                 {sortedDocs.map((doc, idx) => {
                   const busy = openingDocId === doc.id;
                   return (
-                    <li key={doc.id} className="version-item">
-                      <div className="version-item-left">
-                        <span className={idx === 0 ? 'badge badge-info' : 'badge badge-neutral'}>
+                    <li key={doc.id} className="pm-history-row">
+                      <div className="pm-history-left">
+                        <span className={idx === 0 ? 'pm-ver-badge is-latest' : 'pm-ver-badge'}>
                           {idx === 0 ? '최신' : `이전 #${sortedDocs.length - idx}`}
                         </span>
-                        <strong className="version-date">{formatKstDateTime(doc.issuedAt)}</strong>
+                        <span className="pm-history-date tabular">
+                          {formatKstDateTime(doc.issuedAt)} 발급
+                        </span>
                       </div>
                       <button
                         type="button"
-                        className="btn btn-soft btn-xs"
+                        className="pm-history-link"
                         disabled={busy}
                         onClick={() => onOpenPdfNewWindow(property, doc)}
                       >
-                        {busy ? (
-                          <>
-                            <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
-                            <span>여는 중</span>
-                          </>
-                        ) : (
-                          '새 창 보기'
-                        )}
+                        {busy ? '여는 중...' : 'PDF 보기 ↗'}
                       </button>
                     </li>
                   );
@@ -222,12 +210,67 @@ export default function PropertyDetailModal({
               </ul>
             </section>
           )}
+
+          {/* Legal Notice inside Body Bottom */}
+          <div className="pm-legal-notice">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="16" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12.01" y2="8" />
+            </svg>
+            <p>
+              갑구·을구의 상세 권리관계는 PDF 원문에서 직접 확인하세요. 공유 등본은 발급일시 기준 참고 자료이며, 계약·대출 실행 등 법적 효력이 필요한 경우 인터넷등기소에서 최신 증명서를 발급해 확인하세요.
+            </p>
+          </div>
         </div>
 
-        <footer className="detail-modal-footer">
-          <p>
-            공유 등기부등본은 발급일시 기준 참고 자료입니다. 계약·대출 실행 등 법적 효력이 필요한 경우 인터넷등기소에서 최신 증명서를 발급해 확인하세요.
-          </p>
+        {/* 3. Fixed Sticky Footer */}
+        <footer className="pm-footer">
+          <button
+            type="button"
+            className={`pm-watch-cta ${isWatched ? 'is-active' : ''}`}
+            disabled={watchBusy}
+            onClick={() => onToggleWatch(property)}
+          >
+            {watchBusy ? (
+              <>
+                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
+                <span>처리 중</span>
+              </>
+            ) : isWatched ? (
+              '변동 알림 중'
+            ) : (
+              <>
+                <span>변동 알림 켜기</span>
+                <span className="pm-free-hint">{POINTS_CONFIG.freeWatchlistCount}건 무료</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className="pm-pdf-cta"
+            disabled={!latestDoc || isOpeningLatest}
+            onClick={() => {
+              if (latestDoc) onOpenPdfNewWindow(property, latestDoc);
+            }}
+          >
+            {isOpeningLatest ? (
+              <>
+                <span className="btn-spinner" aria-hidden="true" />
+                <span>PDF 여는 중...</span>
+              </>
+            ) : (
+              <>
+                <span>등기부등본 PDF 보기</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                  <polyline points="15 3 21 3 21 9" />
+                  <line x1="10" y1="14" x2="21" y2="3" />
+                </svg>
+              </>
+            )}
+          </button>
         </footer>
       </div>
     </div>

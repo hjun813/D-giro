@@ -22,24 +22,18 @@ export interface UploadQueueItem {
 interface ShareTabProps {
   isLoggedIn: boolean;
   supabaseConfigured: boolean;
-  hasTestSamples: boolean;
-  testActionBusy: boolean;
   autoRunTestCounter: number;
   onRequireLogin: () => void;
   onDocumentsPublished: (items: Array<{ property: RegistryProperty; document: RegistryDocumentItem; points: number }>) => void;
-  onDeleteTestSamples: () => Promise<void>;
   onToast: (message: string) => void;
 }
 
 export default function ShareTab({
   isLoggedIn,
   supabaseConfigured,
-  hasTestSamples,
-  testActionBusy,
   autoRunTestCounter,
   onRequireLogin,
   onDocumentsPublished,
-  onDeleteTestSamples,
   onToast,
 }: ShareTabProps) {
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
@@ -343,11 +337,6 @@ export default function ShareTab({
     await publishItems(readyItems);
   }
 
-  async function handleDeleteSamplesClick() {
-    await onDeleteTestSamples();
-    setQueue([]);
-  }
-
   const readyCount = queue.filter((q) => q.status === 'ready').length;
   const publishedCount = queue.filter((q) => q.status === 'published').length;
   const inProgressCount = queue.filter((q) => q.status === 'parsing' || q.status === 'uploading').length;
@@ -360,46 +349,11 @@ export default function ShareTab({
     <div className="page-container">
       <section className="page-head">
         <div>
-          <h1>등기 PDF 공유하고 포인트 받기</h1>
+          <h1>등기 PDF 공유하기</h1>
           <p>
-            1건부터 200건까지 한 번에 드래그해서 올리세요. 고유번호와 발급일을 자동 인식하고 건당{' '}
-            <strong>+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}</strong>를 적립해 드립니다.
+            1건부터 200건까지 한 번에 드래그해서 올리세요. 고유번호와 발급일을 자동 인식하고 최신 등기 공유 시 건당{' '}
+            <strong>+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}</strong>가 적립됩니다.
           </p>
-        </div>
-      </section>
-
-      <section className="test-bar" aria-label="실제 등록 기능 테스트 도구">
-        <div className="test-bar-info">
-          <span className="badge badge-neutral">실제 등록 테스트</span>
-          <span>대법원 등기사항전부증명서 양식의 예시 PDF 10건을 실제 파싱·등록 파이프라인으로 올려서 검증합니다.</span>
-        </div>
-        <div className="test-bar-actions">
-          <button
-            type="button"
-            className="btn btn-soft btn-sm"
-            disabled={submitting || testActionBusy}
-            onClick={handleRunRealSampleUpload}
-          >
-            {submitting ? (
-              <>
-                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
-                <span>실제 파싱·등록 중...</span>
-              </>
-            ) : '예시 PDF 10건 올리기'}
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            disabled={submitting || testActionBusy || (!hasTestSamples && queue.length === 0)}
-            onClick={handleDeleteSamplesClick}
-          >
-            {testActionBusy ? (
-              <>
-                <span className="btn-spinner btn-spinner-dark" aria-hidden="true" />
-                <span>삭제 중...</span>
-              </>
-            ) : '예시 PDF 삭제하기'}
-          </button>
         </div>
       </section>
 
