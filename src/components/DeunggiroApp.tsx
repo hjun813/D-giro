@@ -162,7 +162,26 @@ export default function DeunggiroApp({
           uploadedByMe: Boolean(d.uploaded_by_me),
         }));
 
-        setProperties(dbProps);
+        // properties 테이블에 행이 누락된 공유 문서(RLS 미적용 등)가 있어도 화면에 표시되도록 보정
+        const propMap = new Map<string, RegistryProperty>();
+        for (const p of dbProps) propMap.set(p.id, p);
+        for (const d of dbDocs) {
+          if (!propMap.has(d.propertyId)) {
+            const uniqueNo = d.propertyId.replace(/^iros:/, '');
+            propMap.set(d.propertyId, {
+              id: d.propertyId,
+              registryUniqueNo: uniqueNo,
+              address: '상세 주소는 PDF 원문에서 확인하세요',
+              buildingName: `등기 대상 (${uniqueNo})`,
+              unitName: '',
+              propertyType: '집합건물',
+              areaText: '',
+              structure: '',
+            });
+          }
+        }
+
+        setProperties(Array.from(propMap.values()));
         setDocuments(dbDocs);
       }
 

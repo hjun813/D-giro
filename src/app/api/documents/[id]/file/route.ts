@@ -80,7 +80,11 @@ export async function GET(
     .createSignedUrl(doc.storage_path, 300);
 
   if (signError || !signed?.signedUrl) {
-    return NextResponse.json({ message: 'PDF 열람 링크를 만들지 못했어요. Storage 권한 정책(0003 마이그레이션)을 확인해 주세요.' }, { status: 500 });
+    console.error('Supabase createSignedUrl failed:', signError?.message);
+    return NextResponse.json(
+      { message: `PDF 열람 링크 생성 실패 (${signError?.message || 'Storage 정책 확인 필요'})` },
+      { status: 500 },
+    );
   }
 
   return NextResponse.json(
