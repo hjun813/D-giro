@@ -152,120 +152,131 @@ export default function ShareTab({
 
       setSubmitting(true);
       const publishedBatch: Array<{ property: RegistryProperty; document: RegistryDocumentItem; points: number }> = [];
+      const concurrency = 5;
+      let cursor = 0;
 
-      for (const item of readyItems) {
-        setQueue((prev) =>
-          prev.map((q) => (q.localId === item.localId ? { ...q, status: 'uploading', message: '공유 등록 중...' } : q)),
-        );
+      async function uploadWorker() {
+        while (cursor < readyItems.length) {
+          const item = readyItems[cursor++];
+          setQueue((prev) =>
+            prev.map((q) => (q.localId === item.localId ? { ...q, status: 'uploading', message: '공유 등록 중...' } : q)),
+          );
 
-        const parsed = item.parsed!;
-        const fallbackUniqueNo = parsed.registryUniqueNo || `DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
-        const propertyId = `iros:${fallbackUniqueNo}`;
+          const parsed = item.parsed;
+          const fallbackUniqueNo = parsed?.registryUniqueNo || `DEMO-${Math.floor(100000 + Math.random() * 900000)}`;
+          const propertyId = parsed?.registryUniqueNo ? `iros:${parsed.registryUniqueNo}` : '';
 
-        if (supabaseConfigured && isLoggedIn) {
-          try {
-            const form = new FormData();
-            form.append('file', item.file);
-            form.append('propertyId', propertyId);
-            const res = await fetch('/api/documents', { method: 'POST', body: form });
-            const data = await res.json();
+          if (supabaseConfigured && isLoggedIn) {
+            try {
+              const form = new FormData();
+              form.append('file', item.file);
+              if (propertyId) form.append('propertyId', propertyId);
+              const res = await fetch('/api/documents', { method: 'POST', body: form });
+              const data = await res.json();
+              const finalParsed: ParsedRegistryDocument | undefined = data.parsed || parsed;
 
-            if (res.ok && data.status === 'published') {
-              const prop: RegistryProperty = {
-                id: data.propertyId,
-                registryUniqueNo: parsed.registryUniqueNo || fallbackUniqueNo,
-                address: parsed.address || '주소 미확인',
-                buildingName: parsed.buildingName || item.file.name.replace(/\.pdf$/i, ''),
-                unitName: parsed.unitName || '',
-                propertyType: parsed.propertyType,
-                areaText: parsed.areaText || '',
-                structure: parsed.structure || '',
-              };
-              const doc: RegistryDocumentItem = {
-                id: data.document.id,
-                propertyId: data.propertyId,
-                issuedAt: data.document.issued_at || new Date().toISOString(),
-                createdAt: data.document.created_at || new Date().toISOString(),
-                ownerMasked: data.document.owner_masked || parsed.ownerMasked,
-                ownershipCause: data.document.ownership_cause || parsed.ownershipCause,
-                mortgageAmount: data.document.mortgage_amount ?? parsed.mortgageAmount,
-                creditor: data.document.creditor || parsed.creditor,
-                rankLabel: data.document.rank_label || parsed.rankLabel,
-                riskFlags: parsed.riskFlags || [],
-                pdfUrl: URL.createObjectURL(item.file),
-                originalFilename: item.file.name,
-                source: 'supabase',
-                uploadedByMe: true,
-              };
-              const points = Number(data.pointsAwarded ?? POINTS_CONFIG.uploadReward);
-              publishedBatch.push({ property: prop, document: doc, points });
+              if (res.ok && data.status === 'published') {
+                const resolvedUniqueNo = finalParsed?.registryUniqueNo || data.propertyId.replace(/^iros:/, '');
+                const prop: RegistryProperty = {
+                  id: data.propertyId,
+                  registryUniqueNo: resolvedUniqueNo,
+                  address: finalParsed?.address || '주소 미확인',
+                  buildingName: finalParsed?.buildingName || item.file.name.replace(/\.pdf$/i, ''),
+                  unitName: finalParsed?.unitName || '',
+                  propertyType: finalParsed?.propertyType || '집합건물',
+                  areaText: finalParsed?.areaText || '',
+                  structure: finalParsed?.structure || '',
+                };
+                const doc: RegistryDocumentItem = {
+                  id: data.document.id,
+                  propertyId: data.propertyId,
+                  issuedAt: data.document.issued_at || new Date().toISOString(),
+                  createdAt: data.document.created_at || new Date().toISOString(),
+                  ownerMasked: data.document.owner_masked || finalParsed?.ownerMasked || '미확인',
+                  ownershipCause: data.document.ownership_cause || finalParsed?.ownershipCause || '',
+                  mortgageAmount: data.document.mortgage_amount ?? finalParsed?.mortgageAmount ?? null,
+                  creditor: data.document.creditor || finalParsed?.creditor || '',
+                  rankLabel: data.document.rank_label || finalParsed?.rankLabel || '',
+                  riskFlags: finalParsed?.riskFlags || [],
+                  pdfUrl: URL.createObjectURL(item.file),
+                  originalFilename: item.file.name,
+                  source: 'supabase',
+                  uploadedByMe: true,
+                };
+                const points = Number(data.pointsAwarded ?? POINTS_CONFIG.uploadReward);
+                publishedBatch.push({ property: prop, document: doc, points });
+                setQueue((prev) =>
+                  prev.map((q) =>
+                    q.localId === item.localId
+                      ? { ...q, parsed: finalParsed, status: 'published', pointsAwarded: points, message: `공유 완료 (+${points}${POINTS_CONFIG.unit})` }
+                      : q,
+                  ),
+                );
+              } else if (data.status === 'duplicate') {
+                setQueue((prev) =>
+                  prev.map((q) =>
+                    q.localId === item.localId
+                      ? { ...q, parsed: finalParsed, status: 'duplicate', pointsAwarded: 0, message: '이미 공유된 동일 파일 (포인트 미지급)' }
+                      : q,
+                  ),
+                );
+              } else {
+                setQueue((prev) =>
+                  prev.map((q) =>
+                    q.localId === item.localId
+                      ? { ...q, parsed: finalParsed, status: 'error', message: data.message || '등록에 실패했어요.' }
+                      : q,
+                  ),
+                );
+              }
+            } catch {
               setQueue((prev) =>
-                prev.map((q) =>
-                  q.localId === item.localId
-                    ? { ...q, status: 'published', pointsAwarded: points, message: `공유 완료 (+${points}${POINTS_CONFIG.unit})` }
-                    : q,
-                ),
-              );
-            } else if (data.status === 'duplicate') {
-              setQueue((prev) =>
-                prev.map((q) =>
-                  q.localId === item.localId
-                    ? { ...q, status: 'duplicate', pointsAwarded: 0, message: '이미 공유된 동일 파일 (포인트 미지급)' }
-                    : q,
-                ),
-              );
-            } else {
-              setQueue((prev) =>
-                prev.map((q) =>
-                  q.localId === item.localId
-                    ? { ...q, status: 'error', message: data.message || '등록에 실패했어요.' }
-                    : q,
-                ),
+                prev.map((q) => (q.localId === item.localId ? { ...q, status: 'error', message: '네트워크 오류가 발생했어요.' } : q)),
               );
             }
-          } catch {
+          } else {
+            const p = parsed!;
+            const localPropertyId = `iros:${fallbackUniqueNo}`;
+            const prop: RegistryProperty = {
+              id: localPropertyId,
+              registryUniqueNo: fallbackUniqueNo,
+              address: p.address || '주소 미확인',
+              buildingName: p.buildingName || item.file.name.replace(/\.pdf$/i, ''),
+              unitName: p.unitName || '',
+              propertyType: p.propertyType,
+              areaText: p.areaText || '',
+              structure: p.structure || '',
+            };
+            const doc: RegistryDocumentItem = {
+              id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+              propertyId: localPropertyId,
+              issuedAt: p.issuedAt || new Date().toISOString(),
+              createdAt: new Date().toISOString(),
+              ownerMasked: p.ownerMasked || '소유자 미확인',
+              ownershipCause: p.ownershipCause || '',
+              mortgageAmount: p.mortgageAmount,
+              creditor: p.creditor || '',
+              rankLabel: p.rankLabel || '',
+              riskFlags: p.riskFlags || [],
+              pdfUrl: URL.createObjectURL(item.file),
+              originalFilename: item.file.name,
+              source: 'local',
+              uploadedByMe: true,
+            };
+            const points = POINTS_CONFIG.uploadReward;
+            publishedBatch.push({ property: prop, document: doc, points });
             setQueue((prev) =>
-              prev.map((q) => (q.localId === item.localId ? { ...q, status: 'error', message: '네트워크 오류가 발생했어요.' } : q)),
+              prev.map((q) =>
+                q.localId === item.localId
+                  ? { ...q, status: 'published', pointsAwarded: points, message: `로컬 등록 완료 (+${points}${POINTS_CONFIG.unit})` }
+                  : q,
+              ),
             );
           }
-        } else {
-          const prop: RegistryProperty = {
-            id: propertyId,
-            registryUniqueNo: fallbackUniqueNo,
-            address: parsed.address || '주소 미확인',
-            buildingName: parsed.buildingName || item.file.name.replace(/\.pdf$/i, ''),
-            unitName: parsed.unitName || '',
-            propertyType: parsed.propertyType,
-            areaText: parsed.areaText || '',
-            structure: parsed.structure || '',
-          };
-          const doc: RegistryDocumentItem = {
-            id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            propertyId,
-            issuedAt: parsed.issuedAt || new Date().toISOString(),
-            createdAt: new Date().toISOString(),
-            ownerMasked: parsed.ownerMasked || '소유자 미확인',
-            ownershipCause: parsed.ownershipCause || '',
-            mortgageAmount: parsed.mortgageAmount,
-            creditor: parsed.creditor || '',
-            rankLabel: parsed.rankLabel || '',
-            riskFlags: parsed.riskFlags || [],
-            pdfUrl: URL.createObjectURL(item.file),
-            originalFilename: item.file.name,
-            source: 'local',
-            uploadedByMe: true,
-          };
-          const points = POINTS_CONFIG.uploadReward;
-          publishedBatch.push({ property: prop, document: doc, points });
-          setQueue((prev) =>
-            prev.map((q) =>
-              q.localId === item.localId
-                ? { ...q, status: 'published', pointsAwarded: points, message: `로컬 등록 완료 (+${points}${POINTS_CONFIG.unit})` }
-                : q,
-            ),
-          );
         }
       }
+
+      await Promise.all(Array.from({ length: Math.min(concurrency, readyItems.length) }, () => uploadWorker()));
 
       if (publishedBatch.length > 0) {
         onDocumentsPublished(publishedBatch);
@@ -275,7 +286,7 @@ export default function ShareTab({
     [isLoggedIn, supabaseConfigured, onRequireLogin, onDocumentsPublished],
   );
 
-  /** 실제 등기부 양식 예시 PDF 10건을 fetch해 실제 파싱·등록 파이프라인에 그대로 투입 */
+  /** 실제 등기부 양식 예시 PDF 10건을 병렬 fetch 후 실제 등록 파이프라인(5건 병렬)으로 즉시 등록 */
   const handleRunRealSampleUpload = useCallback(async () => {
     if (supabaseConfigured && !isLoggedIn) {
       onRequireLogin();
@@ -285,23 +296,36 @@ export default function ShareTab({
 
     setSubmitting(true);
     try {
-      const files: File[] = [];
-      for (const sample of REAL_SAMPLE_FILES) {
-        const res = await fetch(sample.url);
-        if (!res.ok) continue;
-        const blob = await res.blob();
-        files.push(new File([blob], sample.name, { type: 'application/pdf' }));
-      }
+      const fetched = await Promise.all(
+        REAL_SAMPLE_FILES.map(async (sample) => {
+          const res = await fetch(sample.url);
+          if (!res.ok) return null;
+          const blob = await res.blob();
+          return new File([blob], sample.name, { type: 'application/pdf' });
+        }),
+      );
+      const files = fetched.filter((f): f is File => f !== null);
       if (files.length === 0) {
         onToast('예시 PDF 파일을 불러오지 못했어요.');
         setSubmitting(false);
         return;
       }
 
-      onToast(`실제 등기 양식 PDF ${files.length}건을 파싱·등록 파이프라인에 투입합니다...`);
-      const analyzed = await analyzeFiles(files);
-      const ready = analyzed.filter((item) => item.status === 'ready');
-      await publishItems(ready);
+      if (supabaseConfigured && isLoggedIn) {
+        // 서버리스 왕복을 절반으로 줄이기 위해 바로 POST /api/documents(내부에서 파싱+검증+저장)를 5건 병렬 실행
+        const directItems: UploadQueueItem[] = files.map((file, idx) => ({
+          localId: `${Date.now()}-${idx}-${file.name}`,
+          file,
+          status: 'uploading',
+          message: '파싱 및 공유 등록 중...',
+        }));
+        setQueue((prev) => [...directItems, ...prev]);
+        await publishItems(directItems);
+      } else {
+        const analyzed = await analyzeFiles(files);
+        const ready = analyzed.filter((item) => item.status === 'ready');
+        await publishItems(ready);
+      }
     } finally {
       setSubmitting(false);
     }

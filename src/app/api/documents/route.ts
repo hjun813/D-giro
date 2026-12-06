@@ -127,14 +127,23 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 중복 파일 확인
-    const { data: existing } = await supabase
-      .from('registry_documents')
-      .select('id, property_id')
-      .eq('property_id', propertyId)
-      .eq('file_sha256', fileSha256)
-      .eq('status', 'published')
-      .limit(1);
+    // 중복 파일 확인과 기존 최신 등기 발급일시 조회를 병렬 실행
+    const [{ data: existing }, { data: latestRows }] = await Promise.all([
+      supabase
+        .from('registry_documents')
+        .select('id, property_id')
+        .eq('property_id', propertyId)
+        .eq('file_sha256', fileSha256)
+        .eq('status', 'published')
+        .limit(1),
+      supabase
+        .from('registry_documents')
+        .select('issued_at')
+        .eq('property_id', propertyId)
+        .eq('status', 'published')
+        .order('issued_at', { ascending: false, nullsFirst: false })
+        .limit(1),
+    ]);
 
     if (existing && existing.length > 0) {
       return NextResponse.json({
@@ -146,39 +155,34 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 기존 최신 등기 발급일시 조회 (최신 등기에 한해서만 포인트 적립)
-    const { data: latestRows } = await supabase
-      .from('registry_documents')
-      .select('issued_at')
-      .eq('property_id', propertyId)
-      .eq('status', 'published')
-      .order('issued_at', { ascending: false, nullsFirst: false })
-      .limit(1);
-
     const existingLatestIssuedAt = latestRows?.[0]?.issued_at || null;
     const candidateIssuedAt = parsed.issuedAt || new Date().toISOString();
     const isLatestForProperty = isNewerRegistryDocument(candidateIssuedAt, existingLatestIssuedAt);
 
-    // 원본 PDF를 Private Storage에 저장 (PDF 뷰어에서 Signed URL로 안전 열람)
+    // 원본 PDF Storage 업로드(upsert: true)와 properties 메타데이터 upsert를 병렬 실행
     const storagePath = `${user.id}/${fileSha256}.pdf`;
-    await supabase.storage.from('registry-originals').upload(storagePath, bytes, {
-      contentType: 'application/pdf',
-      upsert: false,
-    }).catch(() => {});
+    const [uploadResult] = await Promise.all([
+      supabase.storage.from('registry-originals').upload(storagePath, bytes, {
+        contentType: 'application/pdf',
+        upsert: true,
+      }),
+      parsed.address || parsed.buildingName
+        ? supabase.from('properties').upsert({
+            id: propertyId,
+            registry_unique_no: parsed.registryUniqueNo,
+            location_name: parsed.buildingName || '등록 부동산',
+            address: parsed.address || '주소 미확인',
+            property_type: parsed.propertyType,
+            building_name: parsed.buildingName || '등기 대상',
+            unit_name: parsed.unitName || null,
+            area_text: parsed.areaText || null,
+            structure: parsed.structure || null,
+          }, { onConflict: 'id' })
+        : Promise.resolve({ error: null }),
+    ]);
 
-    // properties 메타데이터 best-effort upsert
-    if (parsed.address || parsed.buildingName) {
-      await supabase.from('properties').upsert({
-        id: propertyId,
-        registry_unique_no: parsed.registryUniqueNo,
-        location_name: parsed.buildingName || '등록 부동산',
-        address: parsed.address || '주소 미확인',
-        property_type: parsed.propertyType,
-        building_name: parsed.buildingName || '등기 대상',
-        unit_name: parsed.unitName || null,
-        area_text: parsed.areaText || null,
-        structure: parsed.structure || null,
-      }, { onConflict: 'id' }).then(() => {}, () => {});
+    if (uploadResult.error) {
+      console.error('Supabase storage upload failed:', uploadResult.error.message);
     }
 
     // 공유 문서 등록
