@@ -371,69 +371,33 @@ export default function DeunggiroApp({
     [],
   );
 
-  async function handleOpenPdfNewTab(property: RegistryProperty, doc: RegistryDocumentItem) {
+  function handleOpenPdfNewTab(property: RegistryProperty, doc: RegistryDocumentItem) {
     const alreadyViewed = viewedDocIds.includes(doc.id);
     const todayKey = getKstDateKey();
     const todayCountBefore = dailyViewTracker.dateKey === todayKey ? dailyViewTracker.count : 0;
 
+    // 실제 새 탭 열기는 <a href="...?view=1" target="_blank">가 팝업 차단 없이 직접 수행한다.
     if (doc.source === 'supabase' && doc.pdfUrl?.startsWith('/api/documents/')) {
-      setOpeningDocId(doc.id);
-      // 비동기 응답 전 동기적으로 새 탭을 열어 팝업 차단 회피
-      const popup = window.open('', '_blank');
-      if (popup) {
-        popup.document.title = `${property.buildingName} 등기부등본 불러오는 중...`;
-        popup.document.body.innerHTML =
-          '<div style="font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;color:#334155;">등기부등본 PDF를 불러오는 중입니다...</div>';
-      }
-
-      try {
-        const res = await fetch(doc.pdfUrl, { cache: 'no-store' });
-        const data = await res.json().catch(() => null);
-        if (!res.ok || !data?.url) {
-          popup?.close();
-          if (res.status === 401) {
-            showToast(data?.message || 'PDF를 열람하려면 먼저 로그인해 주세요.');
-            router.push('/login');
-            return;
-          }
-          showToast(data?.message || 'PDF를 열람할 수 없어요.');
-          return;
-        }
-        if (popup && !popup.closed) {
-          popup.location.href = data.url;
+      if (!doc.uploadedByMe && !alreadyViewed) {
+        const charge = calculatePdfViewCharge(todayCountBefore, false);
+        setViewedDocIds((prev) => [...prev, doc.id]);
+        setDailyViewTracker({ dateKey: todayKey, count: charge.usedTodayAfter });
+        if (charge.cost > 0) {
+          showToast(`오늘 무료 조회(${POINTS_CONFIG.dailyFreeViews}회)를 모두 사용해 -${charge.cost}${POINTS_CONFIG.unit}가 차감됩니다.`);
         } else {
-          window.open(data.url, '_blank', 'noopener,noreferrer');
+          showToast(`오늘 무료 조회 ${charge.usedTodayAfter}/${POINTS_CONFIG.dailyFreeViews}회 사용`);
         }
-        if (!doc.uploadedByMe && !alreadyViewed) {
-          const usedToday = typeof data.dailyViewsUsed === 'number' ? data.dailyViewsUsed : todayCountBefore + 1;
-          const cost = typeof data.pointsCharged === 'number'
-            ? data.pointsCharged
-            : calculatePdfViewCharge(todayCountBefore, false).cost;
-
-          setViewedDocIds((prev) => [...prev, doc.id]);
-          setDailyViewTracker({ dateKey: todayKey, count: usedToday });
-          if (cost > 0) {
-            addLocalLedger(-cost, 'document_view', `${property.buildingName} PDF 조회 (일 무료 초과)`, doc.id);
-            showToast(`오늘 무료 조회(${POINTS_CONFIG.dailyFreeViews}회)를 모두 사용해 -${cost}${POINTS_CONFIG.unit}가 차감되었어요.`);
-          } else {
-            showToast(`오늘 무료 조회 ${usedToday}/${POINTS_CONFIG.dailyFreeViews}회 사용`);
-          }
-        }
-      } catch {
-        popup?.close();
-        showToast('PDF 열람 링크를 불러오지 못했어요.');
-      } finally {
-        setOpeningDocId(null);
       }
+      setTimeout(() => {
+        void hydrateFromServer();
+      }, 1500);
       return;
     }
 
-    // Demo or local blob PDF: 새 탭으로 즉시 열람
     if (!doc.pdfUrl) {
       showToast('표시할 PDF 파일이 없어요.');
       return;
     }
-    window.open(doc.pdfUrl, '_blank', 'noopener,noreferrer');
     if (!doc.uploadedByMe && !alreadyViewed) {
       const charge = calculatePdfViewCharge(todayCountBefore, false);
       setViewedDocIds((prev) => [...prev, doc.id]);

@@ -4280,6 +4280,9 @@ body {
   font-weight: 600;
   color: #2563eb;
   cursor: pointer;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
 }
 
 .pm-history-link:hover:not(:disabled) {
@@ -4375,6 +4378,7 @@ body {
   font-size: 14.5px;
   font-weight: 700;
   cursor: pointer;
+  text-decoration: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;

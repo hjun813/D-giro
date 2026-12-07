@@ -83,6 +83,16 @@ export default function PropertyDetailModal({
   const displayAddress = cleanDisplayAddress(property.address, property.buildingName);
   const titleSummary = [property.areaText, property.structure].filter(Boolean).join(' · ');
 
+  function getDirectPdfHref(doc: RegistryDocumentItem | null): string | null {
+    if (!doc?.pdfUrl) return null;
+    if (doc.source === 'supabase' && doc.pdfUrl.startsWith('/api/documents/')) {
+      return `${doc.pdfUrl}?view=1`;
+    }
+    return doc.pdfUrl;
+  }
+
+  const latestPdfHref = getDirectPdfHref(latestDoc);
+
   async function handleCopyUniqueNo() {
     if (!property?.registryUniqueNo) return;
     try {
@@ -196,14 +206,25 @@ export default function PropertyDetailModal({
                           {formatKstDateTime(doc.issuedAt)} 발급
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        className="pm-history-link"
-                        disabled={busy}
-                        onClick={() => onOpenPdfNewWindow(property, doc)}
-                      >
-                        {busy ? '여는 중...' : 'PDF 보기 ↗'}
-                      </button>
+                      {getDirectPdfHref(doc) ? (
+                        <a
+                          href={getDirectPdfHref(doc)!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="pm-history-link"
+                          onClick={() => onOpenPdfNewWindow(property, doc)}
+                        >
+                          {busy ? '여는 중...' : 'PDF 보기 ↗'}
+                        </a>
+                      ) : (
+                        <button
+                          type="button"
+                          className="pm-history-link"
+                          disabled
+                        >
+                          PDF 없음
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -247,30 +268,30 @@ export default function PropertyDetailModal({
             )}
           </button>
 
-          <button
-            type="button"
-            className="pm-pdf-cta"
-            disabled={!latestDoc || isOpeningLatest}
-            onClick={() => {
-              if (latestDoc) onOpenPdfNewWindow(property, latestDoc);
-            }}
-          >
-            {isOpeningLatest ? (
-              <>
-                <span className="btn-spinner" aria-hidden="true" />
-                <span>PDF 여는 중...</span>
-              </>
-            ) : (
-              <>
-                <span>등기부등본 PDF 보기</span>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                  <polyline points="15 3 21 3 21 9" />
-                  <line x1="10" y1="14" x2="21" y2="3" />
-                </svg>
-              </>
-            )}
-          </button>
+          {latestDoc && latestPdfHref ? (
+            <a
+              href={latestPdfHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pm-pdf-cta"
+              onClick={() => onOpenPdfNewWindow(property, latestDoc)}
+            >
+              <span>등기부등본 PDF 보기</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                <polyline points="15 3 21 3 21 9" />
+                <line x1="10" y1="14" x2="21" y2="3" />
+              </svg>
+            </a>
+          ) : (
+            <button
+              type="button"
+              className="pm-pdf-cta"
+              disabled
+            >
+              <span>등기부등본 PDF 없음</span>
+            </button>
+          )}
         </footer>
       </div>
     </div>
