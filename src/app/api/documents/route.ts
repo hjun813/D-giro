@@ -98,7 +98,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: '올바른 PDF 파일이 아니에요.' }, { status: 400 });
     }
 
-    const fileSha256 = createHash('sha256').update(bytes).digest('hex');
+    // Storage 업로드용 원본 버퍼를 분리 보관 (텍스트 추출 중 ArrayBuffer detach 방지)
+    const uploadBuffer = Buffer.from(bytes);
+    const fileSha256 = createHash('sha256').update(uploadBuffer).digest('hex');
     const rawText = await extractPdfText(bytes);
     if (!rawText.trim()) {
       return NextResponse.json(
@@ -160,10 +162,16 @@ export async function POST(request: NextRequest) {
     const isLatestForProperty = isNewerRegistryDocument(candidateIssuedAt, existingLatestIssuedAt);
 
     // 원본 PDF Storage 업로드(upsert: true)와 properties 메타데이터 upsert를 병렬 실행
+    if (uploadBuffer.byteLength === 0) {
+      return NextResponse.json(
+        { message: 'PDF 원본 데이터가 비어 있어 저장할 수 없어요.' },
+        { status: 500 },
+      );
+    }
     const storagePath = `${user.id}/${fileSha256}.pdf`;
     const storageClient = createSupabaseAdminClient() ?? supabase;
     const [uploadResult] = await Promise.all([
-      storageClient.storage.from('registry-originals').upload(storagePath, bytes, {
+      storageClient.storage.from('registry-originals').upload(storagePath, uploadBuffer, {
         contentType: 'application/pdf',
         upsert: true,
       }),
