@@ -4,7 +4,7 @@ import { extractPdfText } from '@/lib/pdf-extract';
 import { isNewerRegistryDocument, POINTS_CONFIG } from '@/lib/points-config';
 import { parseKoreanRegistryText } from '@/lib/registry-parser';
 import { getSupabaseConfig } from '@/lib/supabase/config';
-import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { createSupabaseAdminClient, createSupabaseServerClient } from '@/lib/supabase/server';
 import { maxSampleBytes } from '@/lib/uploads';
 
 export const runtime = 'nodejs';
@@ -161,8 +161,9 @@ export async function POST(request: NextRequest) {
 
     // 원본 PDF Storage 업로드(upsert: true)와 properties 메타데이터 upsert를 병렬 실행
     const storagePath = `${user.id}/${fileSha256}.pdf`;
+    const storageClient = createSupabaseAdminClient() ?? supabase;
     const [uploadResult] = await Promise.all([
-      supabase.storage.from('registry-originals').upload(storagePath, bytes, {
+      storageClient.storage.from('registry-originals').upload(storagePath, bytes, {
         contentType: 'application/pdf',
         upsert: true,
       }),
@@ -183,6 +184,12 @@ export async function POST(request: NextRequest) {
 
     if (uploadResult.error) {
       console.error('Supabase storage upload failed:', uploadResult.error.message);
+      return NextResponse.json(
+        {
+          message: `PDF 원본 파일 저장에 실패했어요 (${uploadResult.error.message}). Supabase Storage 버킷(registry-originals) 설정을 확인해 주세요.`,
+        },
+        { status: 500 },
+      );
     }
 
     // 공유 문서 등록

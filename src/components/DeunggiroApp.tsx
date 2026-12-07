@@ -391,6 +391,11 @@ export default function DeunggiroApp({
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.url) {
           popup?.close();
+          if (res.status === 401) {
+            showToast(data?.message || 'PDF를 열람하려면 먼저 로그인해 주세요.');
+            router.push('/login');
+            return;
+          }
           showToast(data?.message || 'PDF를 열람할 수 없어요.');
           return;
         }

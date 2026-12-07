@@ -192,7 +192,7 @@ export default function ShareTab({
                   creditor: data.document.creditor || finalParsed?.creditor || '',
                   rankLabel: data.document.rank_label || finalParsed?.rankLabel || '',
                   riskFlags: finalParsed?.riskFlags || [],
-                  pdfUrl: URL.createObjectURL(item.file),
+                  pdfUrl: `/api/documents/${data.document.id}/file`,
                   originalFilename: item.file.name,
                   source: 'supabase',
                   uploadedByMe: true,

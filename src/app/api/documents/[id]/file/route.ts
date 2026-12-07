@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { calculatePdfViewCharge, getKstDayBounds, POINTS_CONFIG } from '@/lib/points-config';
-import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { createSupabaseAdminClient, createSupabaseServerClient } from '@/lib/supabase/server';
 
 export const runtime = 'nodejs';
 
@@ -75,14 +75,23 @@ export async function GET(
     }
   }
 
-  const { data: signed, error: signError } = await supabase.storage
+  // 위에서 인증 사용자 및 공개(published)/소유자 권한을 검증했으므로,
+  // 서비스 키가 있으면 Storage RLS(타 계정 폴더 제한)와 무관하게 Signed URL을 안정적으로 생성한다.
+  const storageClient = createSupabaseAdminClient() ?? supabase;
+  const { data: signed, error: signError } = await storageClient.storage
     .from('registry-originals')
     .createSignedUrl(doc.storage_path, 300);
 
   if (signError || !signed?.signedUrl) {
-    console.error('Supabase createSignedUrl failed:', signError?.message);
+    console.error('Supabase createSignedUrl failed:', signError?.message, {
+      docId: doc.id,
+      storagePath: doc.storage_path,
+      usedAdminClient: storageClient !== supabase,
+    });
     return NextResponse.json(
-      { message: `PDF 열람 링크 생성 실패 (${signError?.message || 'Storage 정책 확인 필요'})` },
+      {
+        message: `PDF 열람 링크 생성 실패 (${signError?.message || 'Storage 정책 확인 필요'}). 0003 마이그레이션 또는 SUPABASE_SERVICE_ROLE_KEY 설정을 확인해 주세요.`,
+      },
       { status: 500 },
     );
   }
