@@ -1,14 +1,17 @@
 'use client';
 
+import Link from 'next/link';
 import { POINTS_CONFIG } from '@/lib/points-config';
 
 interface LandingPageProps {
-  onStartApp: () => void;
-  onStartSignup: () => void;
-  onStartLogin: () => void;
+  requireAuth?: boolean;
+  onStartApp?: () => void;
+  onStartSignup?: () => void;
+  onStartLogin?: () => void;
 }
 
 export default function LandingPage({
+  requireAuth = false,
   onStartApp,
   onStartSignup,
   onStartLogin,
@@ -24,12 +27,24 @@ export default function LandingPage({
             <span className="brand-mark-text">등기로</span>
           </div>
           <div className="landing-header-actions">
-            <button type="button" className="landing-link-btn-dark" onClick={onStartLogin}>
-              로그인
-            </button>
-            <button type="button" className="btn btn-primary btn-sm" onClick={onStartSignup}>
-              무료로 시작하기
-            </button>
+            {requireAuth || !onStartLogin ? (
+              <Link href="/login" className="landing-link-btn-dark">
+                로그인
+              </Link>
+            ) : (
+              <button type="button" className="landing-link-btn-dark" onClick={onStartLogin}>
+                로그인
+              </button>
+            )}
+            {requireAuth || !onStartSignup ? (
+              <Link href="/register" className="btn btn-primary btn-sm">
+                무료로 시작하기
+              </Link>
+            ) : (
+              <button type="button" className="btn btn-primary btn-sm" onClick={onStartSignup}>
+                무료로 시작하기
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -53,12 +68,24 @@ export default function LandingPage({
                 내 부동산에 변동이 생기면 즉시 알림을 받으세요.
               </p>
               <div className="landing-cta-row">
-                <button type="button" className="btn btn-primary btn-xl" onClick={onStartSignup}>
-                  무료로 시작하기
-                </button>
-                <button type="button" className="btn btn-secondary btn-xl" onClick={onStartApp}>
-                  먼저 둘러보기
-                </button>
+                {requireAuth || !onStartSignup ? (
+                  <Link href="/register" className="btn btn-primary btn-xl">
+                    무료로 시작하기
+                  </Link>
+                ) : (
+                  <button type="button" className="btn btn-primary btn-xl" onClick={onStartSignup}>
+                    무료로 시작하기
+                  </button>
+                )}
+                {requireAuth || !onStartApp ? (
+                  <Link href="/login" className="btn btn-secondary btn-xl">
+                    로그인
+                  </Link>
+                ) : (
+                  <button type="button" className="btn btn-secondary btn-xl" onClick={onStartApp}>
+                    먼저 둘러보기
+                  </button>
+                )}
               </div>
               <p className="landing-sub-note">
                 가입 시 <strong>+{POINTS_CONFIG.welcomeBonus}{POINTS_CONFIG.unit}</strong> 즉시 지급 · 하루{' '}
@@ -203,12 +230,24 @@ export default function LandingPage({
               가장 간편하게 등기를 관리해 보세요
             </h2>
             <div className="landing-cta-row landing-cta-center">
-              <button type="button" className="btn btn-primary btn-xl" onClick={onStartSignup}>
-                무료 회원가입 (+{POINTS_CONFIG.welcomeBonus}{POINTS_CONFIG.unit})
-              </button>
-              <button type="button" className="btn btn-ghost-light btn-xl" onClick={onStartApp}>
-                등기 검색 바로가기
-              </button>
+              {requireAuth || !onStartSignup ? (
+                <Link href="/register" className="btn btn-primary btn-xl">
+                  무료 회원가입 (+{POINTS_CONFIG.welcomeBonus}{POINTS_CONFIG.unit})
+                </Link>
+              ) : (
+                <button type="button" className="btn btn-primary btn-xl" onClick={onStartSignup}>
+                  무료 회원가입 (+{POINTS_CONFIG.welcomeBonus}{POINTS_CONFIG.unit})
+                </button>
+              )}
+              {requireAuth || !onStartApp ? (
+                <Link href="/login" className="btn btn-ghost-light btn-xl">
+                  로그인하기
+                </Link>
+              ) : (
+                <button type="button" className="btn btn-ghost-light btn-xl" onClick={onStartApp}>
+                  등기 검색 바로가기
+                </button>
+              )}
             </div>
           </div>
         </section>

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   isTestSamplePropertyId,
@@ -18,7 +19,6 @@ import {
 import { normalizePropertyUid } from '@/lib/monitor';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import ActivityTab from './ActivityTab';
-import AuthModal from './AuthModal';
 import LandingPage from './LandingPage';
 import PropertyDetailModal from './PropertyDetailModal';
 import SearchTab from './SearchTab';
@@ -38,19 +38,17 @@ const LANDING_SEEN_KEY = 'deunggiro-landing-seen';
 
 export default function DeunggiroApp({
   initialTab = 'search',
-  initialAuthModal = null,
   initialShowLanding = false,
 }: {
   initialTab?: AppTab;
-  initialAuthModal?: 'login' | 'register' | null;
   initialShowLanding?: boolean;
 }) {
+  const router = useRouter();
   const [tab, setTab] = useState<AppTab>(initialTab);
   const [showLanding, setShowLanding] = useState(initialShowLanding);
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
   const [canManageMonitor, setCanManageMonitor] = useState(false);
   const [user, setUser] = useState<UserInfo | null>(null);
-  const [authModal, setAuthModal] = useState<'login' | 'register' | null>(initialAuthModal);
 
   const [properties, setProperties] = useState<RegistryProperty[]>([]);
   const [documents, setDocuments] = useState<RegistryDocumentItem[]>([]);
@@ -153,6 +151,11 @@ export default function DeunggiroApp({
       setSupabaseConfigured(configured);
       setCanManageMonitor(Boolean(sessionData?.canManageMonitor));
       setUser(sessionData?.user || null);
+
+      if (configured && !sessionData?.user) {
+        router.replace('/login');
+        return;
+      }
 
       if (docsData?.configured && Array.isArray(docsData.documents)) {
         const dbProps: RegistryProperty[] = (docsData.properties || []).map((p: any) => ({
@@ -334,7 +337,7 @@ export default function DeunggiroApp({
     } finally {
       setInitialLoading(false);
     }
-  }, []);
+  }, [router]);
 
   useEffect(() => {
     void hydrateFromServer();
@@ -708,7 +711,7 @@ export default function DeunggiroApp({
 
   async function handleDeleteTestSamples() {
     if (supabaseConfigured && !user) {
-      setAuthModal('login');
+      router.push('/login');
       showToast('예시 PDF를 삭제하려면 먼저 로그인해 주세요.');
       return;
     }
@@ -743,10 +746,21 @@ export default function DeunggiroApp({
     setWatchlist([]);
     setAlerts([]);
     setPointLedger([]);
+    try {
+      window.localStorage.removeItem(LANDING_SEEN_KEY);
+      document.cookie = 'deunggiro_entered=; path=/; max-age=0; samesite=lax';
+    } catch {
+      // ignore
+    }
+    if (supabaseConfigured) {
+      router.replace('/login');
+      router.refresh();
+      return;
+    }
     showToast('로그아웃했어요.');
   }
 
-  function enterWorkspace(openAuth?: 'login' | 'register') {
+  function enterWorkspace() {
     try {
       window.localStorage.setItem(LANDING_SEEN_KEY, '1');
       document.cookie = 'deunggiro_entered=1; path=/; max-age=31536000; samesite=lax';
@@ -754,7 +768,6 @@ export default function DeunggiroApp({
       // ignore
     }
     setShowLanding(false);
-    if (openAuth) setAuthModal(openAuth);
   }
 
   const isAnyLoading = initialLoading || testActionBusy || watchBusy || checkingMonitoring || openingDocId !== null;
@@ -771,30 +784,12 @@ export default function DeunggiroApp({
 
   if (showLanding && !user) {
     return (
-      <>
-        <LandingPage
-          onStartApp={() => enterWorkspace()}
-          onStartSignup={() => enterWorkspace('register')}
-          onStartLogin={() => enterWorkspace('login')}
-        />
-        <AuthModal
-          open={authModal !== null}
-          initialMode={authModal || 'login'}
-          supabaseConfigured={supabaseConfigured}
-          onClose={() => setAuthModal(null)}
-          onSuccess={(mode) => {
-            enterWorkspace();
-            void hydrateFromServer();
-            if (mode === 'register') {
-              setTutorialNewSignup(true);
-              setTutorialOpen(true);
-              showToast('회원가입을 환영합니다! 이용 가이드를 확인해 보세요.');
-            } else {
-              showToast('로그인되었어요.');
-            }
-          }}
-        />
-      </>
+      <LandingPage
+        requireAuth={supabaseConfigured}
+        onStartApp={() => enterWorkspace()}
+        onStartSignup={() => router.push('/register')}
+        onStartLogin={() => router.push('/login')}
+      />
     );
   }
 
@@ -926,7 +921,7 @@ export default function DeunggiroApp({
                 <button
                   type="button"
                   className="gnb-login-btn"
-                  onClick={() => setAuthModal('login')}
+                  onClick={() => router.push('/login')}
                 >
                   로그인
                 </button>
@@ -961,7 +956,7 @@ export default function DeunggiroApp({
             isLoggedIn={Boolean(user)}
             supabaseConfigured={supabaseConfigured}
             autoRunTestCounter={autoRunTestCounter}
-            onRequireLogin={() => setAuthModal('login')}
+            onRequireLogin={() => router.push('/login')}
             onDocumentsPublished={handleDocumentsPublished}
             onToast={showToast}
           />
@@ -980,7 +975,7 @@ export default function DeunggiroApp({
             onUpdateWatchMeta={handleUpdateWatchMeta}
             onBulkAddWatch={handleBulkAddWatch}
             onRunMonitoringCheck={handleRunMonitoringCheck}
-            onRequireLogin={() => setAuthModal('login')}
+            onRequireLogin={() => router.push('/login')}
             onGoSearch={() => setTab('search')}
           />
         )}
@@ -993,7 +988,7 @@ export default function DeunggiroApp({
             dailyViewsUsed={dailyViewTracker.dateKey === getKstDateKey() ? dailyViewTracker.count : 0}
             watchlistCount={watchlist.length}
             onMarkAllAlertsRead={handleMarkAllAlertsRead}
-            onRequireLogin={() => setAuthModal('login')}
+            onRequireLogin={() => router.push('/login')}
             onGoShare={() => setTab('share')}
             onGoWatchlist={() => setTab('watchlist')}
           />
@@ -1084,23 +1079,6 @@ export default function DeunggiroApp({
         isNewSignup={tutorialNewSignup}
         onClose={() => setTutorialOpen(false)}
         onGoTab={(nextTab) => setTab(nextTab)}
-      />
-
-      <AuthModal
-        open={authModal !== null}
-        initialMode={authModal || 'login'}
-        supabaseConfigured={supabaseConfigured}
-        onClose={() => setAuthModal(null)}
-        onSuccess={(mode) => {
-          void hydrateFromServer();
-          if (mode === 'register') {
-            setTutorialNewSignup(true);
-            setTutorialOpen(true);
-            showToast('회원가입을 환영합니다! 이용 가이드를 확인해 보세요.');
-          } else {
-            showToast('로그인되었어요.');
-          }
-        }}
       />
 
       {toast && (

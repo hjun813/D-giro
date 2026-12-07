@@ -1,5 +1,28 @@
-import DeunggiroApp from '@/components/DeunggiroApp';
+import AuthPageView, { type AuthView } from '@/components/AuthPageView';
+import { getSupabaseConfig } from '@/lib/supabase/config';
 
-export default function LoginPage() {
-  return <DeunggiroApp initialTab="search" initialAuthModal="login" />;
+export const dynamic = 'force-dynamic';
+
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ next?: string; error?: string; mode?: string }>;
+}) {
+  const params = await searchParams;
+  const { configured } = getSupabaseConfig();
+  const initialMode: AuthView =
+    params.mode === 'update-password'
+      ? 'update-password'
+      : params.mode === 'reset'
+        ? 'reset'
+        : 'login';
+
+  return (
+    <AuthPageView
+      initialMode={initialMode}
+      supabaseConfigured={configured}
+      nextPath={params.next}
+      initialError={params.error}
+    />
+  );
 }
