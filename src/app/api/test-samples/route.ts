@@ -61,11 +61,24 @@ export async function DELETE() {
     .in('target_id', REAL_SAMPLE_PROPERTY_IDS)
     .then(() => {}, () => {});
 
-  await supabase
-    .from('properties')
-    .delete()
-    .in('id', REAL_SAMPLE_PROPERTY_IDS)
-    .then(() => {}, () => {});
+  // 본인 문서를 실제로 삭제했고, 해당 물건에 남은 공유 문서가 없을 때만 properties 메타데이터를 정리한다.
+  if (docIds.length > 0) {
+    const { data: remainingDocs } = await supabase
+      .from('registry_documents')
+      .select('property_id')
+      .in('property_id', REAL_SAMPLE_PROPERTY_IDS);
+
+    const remainingPropertyIds = new Set((remainingDocs || []).map((row) => row.property_id));
+    const deletablePropertyIds = REAL_SAMPLE_PROPERTY_IDS.filter((id) => !remainingPropertyIds.has(id));
+
+    if (deletablePropertyIds.length > 0) {
+      await supabase
+        .from('properties')
+        .delete()
+        .in('id', deletablePropertyIds)
+        .then(() => {}, () => {});
+    }
+  }
 
   return NextResponse.json({
     ok: true,

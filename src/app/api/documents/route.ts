@@ -148,6 +148,23 @@ export async function POST(request: NextRequest) {
     ]);
 
     if (existing && existing.length > 0) {
+      // properties 메타데이터가 누락된 기존 문서가 있다면 중복 업로드 시에도 자동 복구한다.
+      if (parsed.address || parsed.buildingName) {
+        await supabase
+          .from('properties')
+          .upsert({
+            id: propertyId,
+            registry_unique_no: parsed.registryUniqueNo,
+            location_name: parsed.buildingName || '등록 부동산',
+            address: parsed.address || '주소 미확인',
+            property_type: parsed.propertyType,
+            building_name: parsed.buildingName || '등기 대상',
+            unit_name: parsed.unitName || null,
+            area_text: parsed.areaText || null,
+            structure: parsed.structure || null,
+          }, { onConflict: 'id' })
+          .then(() => {}, () => {});
+      }
       return NextResponse.json({
         status: 'duplicate',
         propertyId,
