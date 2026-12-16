@@ -156,10 +156,10 @@ export default function RegistryMonitorAdmin() {
               조회 결과 또는 오류 메시지
               <textarea className="inline-memo" rows={9} value={rawText} maxLength={MANUAL_RESULT_TEXT_LIMIT} onChange={(event) => setRawText(event.target.value)} aria-describedby="monitor-copy-help" required disabled={saving} />
             </label>
-            <small id="monitor-copy-help" className="cell-sub">신청사건 결과 표나 화면에 표시된 조회 결과 문구를 복사해 주세요. 성명이나 로그인 정보는 입력하지 마세요.</small>
+            <small id="monitor-copy-help" className="cell-sub">사건이 있으면 전체 페이지의 결과 표를, 없으면 0건 안내 문구 또는 확인된 0건 응답 JSON만 붙여넣으세요. 성명, 요청 본문, 로그인 정보는 제외하세요. 0건은 입력한 조건에 일치하는 사건이 없다는 뜻입니다.</small>
             <label className="registry-monitor-confirm">
               <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} required disabled={saving} />
-              인터넷등기소에서 조회한 고유번호가 위 대상과 일치합니다.
+              고유번호와 조회 조건이 맞으며 모든 페이지의 결과 또는 오류를 확인했습니다.
             </label>
             <button className="btn btn-primary" type="submit" disabled={saving || !confirmed || !rawText.trim()}>
               {saving ? '등록 중…' : '조회 결과 등록'}

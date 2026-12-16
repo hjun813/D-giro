@@ -23,6 +23,11 @@ export interface MonitorCheckRequest {
   propertyUid: string;
   /** PDF 추출 또는 사용자 입력 소유자/신청인 성명 힌트 (공급처별 선택/필수) */
   ownerName?: string;
+  /** 내부 부동산 구분. 공급처 코드 매핑은 해당 전송 계층에서 검증한다. */
+  propertyType?: string;
+  /** 조회 조건을 구분하는 불투명 식별자. 인증값이나 이름을 포함하지 않는다. */
+  conditionKey?: string;
+  signal?: AbortSignal;
 }
 
 export interface MonitorCheckResult {
@@ -31,6 +36,8 @@ export interface MonitorCheckResult {
   status: MonitorCheckStatus;
   checkedAt: string;
   applications: RegistryApplicationItem[];
+  /** 전체 결과임을 공급자 어댑터가 확인한 경우에만 true. */
+  complete?: boolean;
   errorCode?: string;
   errorMessage?: string;
 }

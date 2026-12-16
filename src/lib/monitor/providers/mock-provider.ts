@@ -8,6 +8,7 @@ import type {
 
 export interface MockScenarioResponse {
   status?: MonitorCheckStatus;
+  complete?: boolean;
   applications?: RegistryApplicationItem[];
   errorCode?: string;
   errorMessage?: string;
@@ -28,26 +29,30 @@ export class MockMonitorProvider implements RegistryMonitorProvider {
 
   async checkApplications(input: MonitorCheckRequest): Promise<MonitorCheckResult> {
     this.callCount += 1;
-    const queue = this.scenarios.get(input.propertyUid);
-    const index = this.cursor.get(input.propertyUid) ?? 0;
+    const scopedKey = `${input.propertyUid}:${input.conditionKey}`;
+    const key = this.scenarios.has(scopedKey) ? scopedKey : input.propertyUid;
+    const queue = this.scenarios.get(key);
+    const index = this.cursor.get(scopedKey) ?? 0;
 
     if (!queue || queue.length === 0) {
       return {
         provider: this.name,
         propertyUid: input.propertyUid,
         status: 'ok',
+        complete: true,
         checkedAt: new Date().toISOString(),
         applications: [],
       };
     }
 
     const picked = queue[Math.min(index, queue.length - 1)];
-    this.cursor.set(input.propertyUid, index + 1);
+    this.cursor.set(scopedKey, index + 1);
 
     return {
       provider: this.name,
       propertyUid: input.propertyUid,
       status: picked.status ?? 'ok',
+      complete: picked.complete ?? (picked.status === undefined || picked.status === 'ok'),
       checkedAt: picked.checkedAt ?? new Date().toISOString(),
       applications: picked.applications ?? [],
       errorCode: picked.errorCode,

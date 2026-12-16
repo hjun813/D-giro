@@ -38,7 +38,13 @@ npm run dev
    - [0003_points_and_pdf_viewer.sql](supabase/migrations/0003_points_and_pdf_viewer.sql)
    - [0004_monitor_states.sql](supabase/migrations/0004_monitor_states.sql)
    - [0005_manual_registry_monitor.sql](supabase/migrations/0005_manual_registry_monitor.sql)
+   - [0006_documents_delete_policy.sql](supabase/migrations/0006_documents_delete_policy.sql)
+   - [0007_registry_collection.sql](supabase/migrations/0007_registry_collection.sql)
 3. **Authentication > Providers**에서 Email 인증을 활성화하고 Redirect URL에 `http://localhost:4173/auth/callback`을 등록합니다.
+
+## 고유번호와 소유자명으로 단건 자동 조회 시험
+
+`npm run registry:transport -- auto-local`을 실행하고 가상 고유번호와 가상 이름을 입력합니다. Chrome이 로컬 화면에서 메뉴부터 최종 조회까지 수행합니다. 응답은 고정된 예시 0건이며 실제 인터넷등기소 요청·회원 DB 저장·알림 발송은 없습니다. [단건 실행 방법 및 실사이트 연결 범위](docs/registry-monitoring/IROS_ONCE.md)
 
 ## 인터넷등기소 조회 결과 등록
 
@@ -62,3 +68,5 @@ npm run build
 ```
 
 마이그레이션을 적용한 테스트 DB에서 [수동 모니터링 SQL 검수](test/manual-monitor.sql)를 실행하면 구독자 전달, 중복 방지, 저장 실패 시 복구 및 접근 권한을 확인할 수 있습니다.
+
+독립 Mock 수집 워커의 실행 절차, 테스트 증거와 실제 연동 조건은 [수집기 작업 현황](docs/registry-monitoring/PROGRESS.md)을 참고하세요.

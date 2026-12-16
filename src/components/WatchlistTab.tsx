@@ -24,7 +24,7 @@ interface WatchlistTabProps {
     patch: { memo?: string; notifyChannel?: 'in_app' | 'kakao' | 'sms' },
     persist?: boolean,
   ) => void;
-  onBulkAddWatch: (entries: Array<{ targetId: string; memo: string }>) => void;
+  onBulkAddWatch: (entries: Array<{ targetId: string; memo: string }>) => Promise<boolean>;
   onRunMonitoringCheck: () => void;
   onRequireLogin: () => void;
   onGoSearch: () => void;
@@ -78,6 +78,7 @@ export default function WatchlistTab({
   const [statusFilter, setStatusFilter] = useState<'all' | 'changed' | 'needs_update' | 'normal'>('all');
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   const propMap = useMemo(() => new Map(properties.map((p) => [p.id, p])), [properties]);
   const latestDocMap = useMemo(() => {
@@ -133,8 +134,9 @@ export default function WatchlistTab({
     setBulkOpen((v) => !v);
   }
 
-  function handleBulkSubmit(e: React.FormEvent) {
+  async function handleBulkSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     const lines = bulkText
       .split(/\r?\n/)
       .map((line) => line.trim())
@@ -148,9 +150,15 @@ export default function WatchlistTab({
     });
 
     if (entries.length > 0) {
-      onBulkAddWatch(entries);
-      setBulkText('');
-      setBulkOpen(false);
+      setSubmitting(true);
+      try {
+        if (await onBulkAddWatch(entries)) {
+          setBulkText('');
+          setBulkOpen(false);
+        }
+      } finally {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -160,7 +168,9 @@ export default function WatchlistTab({
         <div>
           <h1 className="wl-title">내 관리 물건</h1>
           <p className="wl-subtitle">
-            등록한 부동산의 소유권·근저당 등 권리 변동을 자동으로 모니터링해요.
+            {usesSavedMonitoring
+              ? '관리자가 확인한 신청사건을 기준으로 앱에서 알려드려요. 자동 조회는 준비 중이며 일부 사건은 조회되지 않을 수 있어요.'
+              : '체험 모드입니다. 변동 확인과 알림에는 예시 데이터를 사용해요.'}
           </p>
         </div>
 
@@ -253,7 +263,7 @@ export default function WatchlistTab({
           className={`wl-stat-cell ${statusFilter === 'normal' ? 'is-active' : ''}`}
           onClick={() => setStatusFilter('normal')}
         >
-          <span className="wl-stat-label">변동 없음</span>
+          <span className="wl-stat-label">변동 미감지</span>
           <strong className={`wl-stat-value tabular ${counts.normal > 0 ? 'tone-safe' : 'tone-zero'}`}>
             {counts.normal}건
           </strong>
@@ -267,6 +277,7 @@ export default function WatchlistTab({
             <p>한 줄에 하나씩 `부동산 고유번호, 메모` 형식으로 붙여넣어 주세요. (최대 500건)</p>
           </div>
           <textarea
+            disabled={submitting}
             rows={4}
             value={bulkText}
             onChange={(e) => setBulkText(e.target.value)}
@@ -276,8 +287,8 @@ export default function WatchlistTab({
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBulkOpen(false)}>
               취소
             </button>
-            <button type="submit" className="btn btn-primary btn-sm">
-              일괄 등록하기
+            <button type="submit" className="btn btn-primary btn-sm" disabled={submitting}>
+              {submitting ? '저장 중…' : '일괄 등록하기'}
             </button>
           </div>
         </form>
@@ -304,7 +315,7 @@ export default function WatchlistTab({
           </div>
           <h3>아직 관리 중인 물건이 없어요</h3>
           <p>
-            전세집이나 관심 물건을 등록하면 근저당·압류 등 권리 변동이 생길 때 바로 알려드려요.
+            등기 검색에서 주소와 동·호수를 확인하거나 부동산 고유번호로 등록하세요.
           </p>
           <div className="wl-empty-actions">
             <button type="button" className="btn btn-primary empty-state-cta" onClick={onGoSearch}>
@@ -373,6 +384,7 @@ export default function WatchlistTab({
                           <input
                             type="text"
                             className="wl-memo-input"
+                            maxLength={120}
                             value={item.memo}
                             placeholder="메모 입력 (예: 내 전세집)"
                             onChange={(e) => onUpdateWatchMeta(item.targetId, { memo: e.target.value }, false)}
@@ -413,14 +425,14 @@ export default function WatchlistTab({
 
                       <td className="col-status">
                         <div className="wl-status-cell">
-                          {item.status === 'received' && <span className="badge badge-danger">등기신청 접수</span>}
+                          {item.status === 'received' && <span className="badge badge-danger">신청사건 확인</span>}
                           {item.status === 'completed' && <span className="badge badge-danger">등기 완료</span>}
                           {item.status === 'failed' && <span className="badge badge-warning">조회 실패</span>}
                           {item.status === 'normal' && (item.lastSuccessAt
-                            ? <span className="badge badge-success">변동 없음</span>
+                            ? <span className="badge badge-success">변동 미감지</span>
                             : <span className="badge badge-neutral">확인 대기</span>)}
                           <span className="wl-status-sub tabular">
-                            {lastCheckedStr ? `확인 ${lastCheckedStr}` : '확인 이력 없음'}
+                            {lastCheckedStr ? `마지막 성공 ${lastCheckedStr}` : '성공 이력 없음'}
                           </span>
                         </div>
                       </td>
@@ -429,7 +441,8 @@ export default function WatchlistTab({
                         <div className="wl-select-wrap">
                           <select
                             className="wl-channel-select"
-                            value={item.notifyChannel}
+                            disabled={usesSavedMonitoring}
+                            value={usesSavedMonitoring ? 'in_app' : item.notifyChannel}
                             aria-label="알림 채널 선택"
                             onChange={(e) =>
                               onUpdateWatchMeta(item.targetId, {
@@ -437,7 +450,7 @@ export default function WatchlistTab({
                               })
                             }
                           >
-                            {(['in_app', 'kakao', 'sms'] as const).map((ch) => (
+                            {(['in_app', 'kakao', 'sms'] as const).filter(ch => !usesSavedMonitoring || ch === 'in_app').map((ch) => (
                               <option key={ch} value={ch}>
                                 {CHANNEL_LABELS[ch]}
                               </option>

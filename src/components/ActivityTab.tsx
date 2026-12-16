@@ -50,11 +50,11 @@ export default function ActivityTab({
           <div className="panel-head">
             <div>
               <h2>등기변동 알림</h2>
-              <p className="cell-sub">읽지 않은 알림 {unreadCount}건</p>
+              <p className="cell-sub">{isLoggedIn ? '최근 100건 중 ' : ''}읽지 않은 알림 {unreadCount}건</p>
             </div>
             {unreadCount > 0 && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={onMarkAllAlertsRead}>
-                모두 읽음
+                표시된 알림 모두 읽음
               </button>
             )}
           </div>

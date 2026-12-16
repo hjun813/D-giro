@@ -12,6 +12,7 @@
 | [UI_SPEC.md](UI_SPEC.md) | PC와 모바일에서 지도·등기 상세와 주요 화면을 어떻게 배치하는가 |
 | [DOMAIN_MODEL.md](DOMAIN_MODEL.md) | 위치, 등기 대상, 문서 버전, 변동 사건을 어떻게 연결하는가 |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | 주요 기능의 책임과 외부 연동의 실패·복구를 어떻게 다루는가 |
+| [등기신청사건 수집기](registry-monitoring/PROGRESS.md) | 독립 Mock 워커, 마이그레이션, 검증 결과와 실제 연동 조건 |
 | [DATA_GOVERNANCE.md](DATA_GOVERNANCE.md) | 원본, 추출 정보, 공유 자료에 어떤 접근·보관 기준이 필요한가 |
 | [RESEARCH.md](RESEARCH.md) | 어떤 외부 근거와 실측이 필요한가 |
 | [DECISIONS.md](DECISIONS.md) | 개발 단계별로 어떤 결정이 필요하고 결과를 어디에 기록하는가 |

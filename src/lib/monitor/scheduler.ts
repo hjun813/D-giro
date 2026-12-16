@@ -90,6 +90,29 @@ export function isKoreanBusinessDay(date: Date, holidays?: ReadonlySet<string>):
   return true;
 }
 
+export function collectionSlots(value?: string): string[] {
+  const slots = value === undefined ? [...POLL_SLOTS_KST.standard] : value.split(',').map(slot => slot.trim()).sort();
+  if (slots.length < 1 || slots.length > 3 || new Set(slots).size !== slots.length ||
+      slots.some(slot => !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(slot))) {
+    throw new Error('조회 시각을 HH:MM 형식으로 1~3개 설정해 주세요.');
+  }
+  return slots;
+}
+
+export function collectionWindow(now: Date, slots: string[], holidays?: ReadonlySet<string>) {
+  if (!isKoreanBusinessDay(now, holidays)) return null;
+  const { dateStr, minutesOfDay } = toKstParts(now);
+  const latest = slots.findLastIndex(slot => slotToMinutes(slot) <= minutesOfDay);
+  if (latest === -1) return null;
+  const firstNextDay = new Date(+now + 24 * 60 * 60 * 1000);
+  while (!isKoreanBusinessDay(firstNextDay, holidays)) firstNextDay.setUTCDate(firstNextDay.getUTCDate() + 1);
+  const slotAt = new Date(`${dateStr}T${slots[latest]}:00+09:00`).toISOString();
+  const nextSlotAt = latest + 1 < slots.length
+    ? new Date(`${dateStr}T${slots[latest + 1]}:00+09:00`).toISOString()
+    : new Date(`${toKstParts(firstNextDay).dateStr}T${slots[0]}:00+09:00`).toISOString();
+  return { slotAt, nextSlotAt };
+}
+
 export interface PollDecision {
   due: boolean;
   slotKey: string | null;

@@ -2,7 +2,7 @@ import { normalizePropertyUid } from './scheduler.ts';
 import type { ApplicationStatus, MonitorCheckResult, RegistryApplicationItem } from './types.ts';
 
 const EMPTY_RESULT_PATTERN =
-  /해당\s*등기\s*신청\s*사건이\s*존재하지\s*않습니다|조회된\s*(?:등기\s*신청\s*)?내역이\s*없습니다|검색\s*결과가\s*없습니다/;
+  /^(?:해당\s*등기\s*신청\s*사건이\s*존재하지\s*않습니다|조회된\s*(?:등기\s*신청\s*)?내역이\s*없습니다|검색\s*결과가\s*없습니다)\.?$/;
 
 const BLOCK_OR_CAPTCHA_PATTERN =
   /보안문자|자동입력\s*방지|CAPTCHA|과다\s*조회|조회\s*횟수\s*초과|일시적으로\s*제한|접근이\s*제한|이용이\s*제한|비정상적인\s*접근/i;
@@ -147,12 +147,13 @@ export function parseApplicationResultText(input: {
         continue;
       }
     }
-    if (/\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}\s*(?:[|\t]\s*|\s+)(?:제\s*)?\d{1,10}/.test(line)) {
+    if (/\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2}/.test(line) || (cols && !/접수\s*(?:일|번호)/.test(line))) {
       unreadableRow = true;
     }
   }
 
-  if (unreadableRow || (applications.length === 0 && !EMPTY_RESULT_PATTERN.test(text))) {
+  if (unreadableRow || (applications.length === 0 && !EMPTY_RESULT_PATTERN.test(text)) ||
+      (applications.length > 0 && lines.some(line => EMPTY_RESULT_PATTERN.test(line)))) {
     return {
       provider,
       propertyUid: uid,

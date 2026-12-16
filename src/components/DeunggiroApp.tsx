@@ -17,6 +17,7 @@ import {
   POINTS_CONFIG,
 } from '@/lib/points-config';
 import { normalizePropertyUid } from '@/lib/monitor';
+import { newWatchTargets } from '@/lib/monitor/watch-target';
 import { getSupabaseBrowserClient } from '@/lib/supabase/client';
 import ActivityTab from './ActivityTab';
 import LandingPage from './LandingPage';
@@ -97,12 +98,22 @@ export default function DeunggiroApp({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [accountMenuOpen]);
 
+  const [demoEnabled, setDemoEnabled] = useState(false);
+  const [inboxUnavailable, setInboxUnavailable] = useState(false);
+  const inboxVersion = useRef(0);
+
   // Load local demo state
   useEffect(() => {
     try {
       if (window.localStorage.getItem(LANDING_SEEN_KEY) === '1') {
         setShowLanding(false);
       }
+    } catch { /* optional browser preference */ }
+  }, []);
+
+  useEffect(() => {
+    if (!demoEnabled) return;
+    try {
       const raw = window.localStorage.getItem(LOCAL_STATE_KEY);
       if (!raw) return;
       const parsed = JSON.parse(raw);
@@ -120,11 +131,11 @@ export default function DeunggiroApp({
     } catch {
       // ignore storage failures
     }
-  }, []);
+  }, [demoEnabled]);
 
   // Persist local demo state
   useEffect(() => {
-    if (supabaseConfigured && user) return;
+    if (!demoEnabled || supabaseConfigured || user) return;
     try {
       window.localStorage.setItem(
         LOCAL_STATE_KEY,
@@ -133,7 +144,67 @@ export default function DeunggiroApp({
     } catch {
       // ignore storage failures
     }
-  }, [supabaseConfigured, user, watchlist, alerts, pointLedger, viewedDocIds, dailyViewTracker, checkRound]);
+  }, [demoEnabled, supabaseConfigured, user, watchlist, alerts, pointLedger, viewedDocIds, dailyViewTracker, checkRound]);
+
+  // Only read saved first-party data. An inbox refresh must never initiate a registry lookup.
+  const refreshInbox = useCallback(async (account: string, catalog: RegistryProperty[]) => {
+    const version = ++inboxVersion.current;
+    try {
+      const response = await fetch('/api/monitor/notifications', { cache: 'no-store', signal: AbortSignal.timeout(15000) });
+      const data = await response.json();
+      if (version !== inboxVersion.current) return false;
+      if (!response.ok || data?.userId !== account || !Array.isArray(data.notifications) || !Array.isArray(data.monitorStates)) {
+        setInboxUnavailable(true);
+        return false;
+      }
+      const allPropMap = new Map<string, RegistryProperty>();
+      for (const item of catalog) {
+        allPropMap.set(item.id, item);
+        const uid = normalizePropertyUid(item.registryUniqueNo);
+        if (uid) allPropMap.set(uid, item);
+      }
+      const dbAlerts: AlertItem[] = data.notifications.map((n: AlertItem) => {
+        const uid = normalizePropertyUid(n.propertyId) || n.propertyId;
+        const prop = allPropMap.get(n.propertyId) || allPropMap.get(uid);
+        const title = prop
+          ? `${prop.buildingName}${prop.unitName ? ` ${prop.unitName}` : ''} (${uid})`
+          : `고유번호 ${uid}`;
+        return {
+          id: n.id,
+          propertyId: n.propertyId,
+          title,
+          kind: n.kind === 'completed' ? 'completed' : 'received',
+          message:
+            n.kind === 'completed'
+              ? '등기 처리가 완료되었습니다. 최신 등기부등본 PDF를 확인해 주세요.'
+              : '새 등기신청 사건을 확인했습니다. 권리 변동 여부를 확인해 주세요.',
+          createdAt: n.createdAt,
+          read: Boolean(n.read),
+        };
+      });
+      setAlerts(dbAlerts);
+      const states = new Map<string, {
+        lastStatus: string; lastAttemptAt: string; lastSuccessAt: string | null;
+        hasOpenApplication: boolean; hasCompletedEvent: boolean;
+      }>(data.monitorStates.map((state: { targetId: string }) => [state.targetId, state]));
+      setWatchlist(prev => prev.map(row => {
+        const state = states.get(row.targetId);
+        if (!state) return row;
+        return {
+          ...row,
+          status: state.lastStatus !== 'ok' ? 'failed' : state.hasOpenApplication ? 'received'
+            : state.hasCompletedEvent ? 'completed' : 'normal',
+          lastCheckedAt: state.lastAttemptAt, lastSuccessAt: state.lastSuccessAt,
+          needsUpdate: state.hasCompletedEvent,
+        };
+      }));
+      setInboxUnavailable(false);
+      return true;
+    } catch {
+      if (version === inboxVersion.current) setInboxUnavailable(true);
+      return false;
+    }
+  }, []);
 
   const hydrateFromServer = useCallback(async () => {
     try {
@@ -147,7 +218,12 @@ export default function DeunggiroApp({
       const docsData = await docsRes.json().catch(() => null);
       const pointsData = await pointsRes.json().catch(() => null);
 
-      const configured = Boolean(sessionData?.configured);
+      if (!sessionRes.ok || typeof sessionData?.configured !== 'boolean') {
+        showToast('로그인 상태를 확인하지 못했어요. 새로고침해 주세요.');
+        return false;
+      }
+      const configured = sessionData.configured;
+      setDemoEnabled(!configured);
       setSupabaseConfigured(configured);
       setCanManageMonitor(Boolean(sessionData?.canManageMonitor));
       setUser(sessionData?.user || null);
@@ -157,6 +233,7 @@ export default function DeunggiroApp({
         return;
       }
 
+      let catalog: RegistryProperty[] = [];
       if (docsData?.configured && Array.isArray(docsData.documents)) {
         const dbProps: RegistryProperty[] = (docsData.properties || []).map((p: any) => ({
           id: p.id,
@@ -205,7 +282,8 @@ export default function DeunggiroApp({
           }
         }
 
-        setProperties(Array.from(propMap.values()));
+        catalog = Array.from(propMap.values());
+        setProperties(catalog);
         setDocuments(dbDocs);
       }
 
@@ -229,92 +307,20 @@ export default function DeunggiroApp({
           // ignore
         }
 
-        const [watchRes, monitorRes] = await Promise.all([
-          fetch('/api/watchlist', { cache: 'no-store' }),
-          fetch('/api/monitor/notifications', { cache: 'no-store' }),
-        ]);
+        const watchRes = await fetch('/api/watchlist', { cache: 'no-store' });
         const watchData = await watchRes.json().catch(() => null);
-        const monitorData = await monitorRes.json().catch(() => null);
-
-        const stateByTarget = new Map<string, any>();
-        if (Array.isArray(monitorData?.monitorStates)) {
-          for (const st of monitorData.monitorStates) {
-            stateByTarget.set(st.targetId, st);
-          }
+        if (!watchRes.ok || !Array.isArray(watchData?.items)) {
+          showToast('관리 목록을 불러오지 못했어요.');
+          return false;
         }
-
-        if (Array.isArray(monitorData?.notifications)) {
-          const allPropMap = new Map<string, RegistryProperty>();
-          if (Array.isArray(docsData?.properties)) {
-            for (const p of docsData.properties) {
-              const uid = normalizePropertyUid(p.registry_unique_no || p.id.replace(/^iros:/, ''));
-              const item: RegistryProperty = {
-                id: p.id,
-                registryUniqueNo: p.registry_unique_no || p.id.replace(/^iros:/, ''),
-                address: p.address || '',
-                buildingName: p.building_name || p.location_name || '등록 부동산',
-                unitName: p.unit_name || '',
-                propertyType: p.property_type || '집합건물',
-                areaText: p.area_text || '',
-                structure: p.structure || '',
-              };
-              allPropMap.set(p.id, item);
-              if (uid) allPropMap.set(uid, item);
-            }
-          }
-
-          const dbAlerts: AlertItem[] = monitorData.notifications.map((n: any) => {
-            const uid = normalizePropertyUid(n.propertyId) || n.propertyId;
-            const prop = allPropMap.get(n.propertyId) || allPropMap.get(uid);
-            const title = prop
-              ? `${prop.buildingName}${prop.unitName ? ` ${prop.unitName}` : ''} (${uid})`
-              : `고유번호 ${uid}`;
-            return {
-              id: n.id,
-              propertyId: n.propertyId,
-              title,
-              kind: n.kind === 'completed' ? 'completed' : 'received',
-              message:
-                n.kind === 'completed'
-                  ? '등기 처리가 완료되었습니다. 최신 등기부등본 PDF를 확인해 주세요.'
-                  : '새로운 등기신청 접수가 감지되었습니다. 권리 변동 여부를 확인해 주세요.',
-              createdAt: n.createdAt,
-              read: Boolean(n.read),
-            };
-          });
-          setAlerts(dbAlerts);
-        }
-
-        if (Array.isArray(watchData?.items)) {
-          setWatchlist((prev) => {
-            const prevMap = new Map(prev.map((w) => [w.targetId, w]));
-            return watchData.items.map((row: any) => {
-              const existing = monitorRes.ok ? undefined : prevMap.get(row.targetId);
-              const st = stateByTarget.get(row.targetId);
-              let derivedStatus: WatchItem['status'] = existing?.status ?? 'normal';
-              if (st) {
-                if (st.lastStatus && st.lastStatus !== 'ok') {
-                  derivedStatus = 'failed';
-                } else if (st.hasCompletedEvent) {
-                  derivedStatus = 'completed';
-                } else if (st.hasOpenApplication) {
-                  derivedStatus = 'received';
-                }
-              }
-
-              return {
-                targetId: row.targetId,
-                memo: row.memo || existing?.memo || '',
-                notifyChannel: row.notifyChannel || existing?.notifyChannel || 'in_app',
-                createdAt: row.createdAt || new Date().toISOString(),
-                status: derivedStatus,
-                lastCheckedAt: st?.lastAttemptAt || existing?.lastCheckedAt || null,
-                lastSuccessAt: st?.lastSuccessAt || existing?.lastSuccessAt || null,
-                needsUpdate: st?.hasCompletedEvent ?? existing?.needsUpdate ?? false,
-              };
-            });
-          });
-        }
+        setWatchlist(prev => {
+          const saved = new Map(prev.map(row => [row.targetId, row]));
+          return watchData.items.map((row: WatchItem) => ({
+            status: 'normal', lastCheckedAt: null, lastSuccessAt: null, needsUpdate: false,
+            ...saved.get(row.targetId), ...row,
+          }));
+        });
+        const loaded = await refreshInbox(sessionData.user.id, catalog);
 
         if (pointsData?.configured && Array.isArray(pointsData.ledger) && !pointsData.migrationPending) {
           setPointLedger([
@@ -328,7 +334,7 @@ export default function DeunggiroApp({
             },
           ]);
         }
-        return monitorRes.ok;
+        return loaded;
       }
       setPointLedger([]);
       return true;
@@ -337,11 +343,24 @@ export default function DeunggiroApp({
     } finally {
       setInitialLoading(false);
     }
-  }, [router]);
+  }, [router, refreshInbox, showToast]);
 
   useEffect(() => {
     void hydrateFromServer();
   }, [hydrateFromServer]);
+
+  useEffect(() => {
+    if (!user?.id || !supabaseConfigured || initialLoading) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') void refreshInbox(user.id, properties);
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [user?.id, supabaseConfigured, initialLoading, properties, refreshInbox]);
 
   const pointsBalance = useMemo(
     () => pointLedger.reduce((sum, item) => sum + item.delta, 0),
@@ -412,6 +431,7 @@ export default function DeunggiroApp({
   }
 
   async function handleToggleWatch(property: RegistryProperty) {
+    if (!user && !demoEnabled) return;
     const exists = watchlist.some((w) => w.targetId === property.id);
     const nextWatched = !exists;
     const charge = nextWatched ? calculateWatchlistCharge(watchlist.length, 1) : { freeCount: 0, paidCount: 0, totalCost: 0 };
@@ -470,11 +490,15 @@ export default function DeunggiroApp({
 
   async function handleRemoveWatch(targetId: string) {
     if (supabaseConfigured && user) {
-      await fetch('/api/watchlist', {
+      const response = await fetch('/api/watchlist', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ targetId, watched: false }),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (!response?.ok) {
+        showToast('관심 등록을 해제하지 못했어요. 다시 시도해 주세요.');
+        return;
+      }
     }
     setWatchlist((prev) => prev.filter((w) => w.targetId !== targetId));
     showToast('관리 목록에서 해제했어요.');
@@ -489,36 +513,46 @@ export default function DeunggiroApp({
     setWatchlist((prev) => prev.map((w) => (w.targetId === targetId ? { ...w, ...patch } : w)));
     if (persist && supabaseConfigured && user) {
       void fetch('/api/watchlist', {
-        method: 'PUT',
+        method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           targetId,
-          watched: true,
           memo: patch.memo ?? current?.memo ?? '',
-          notifyChannel: patch.notifyChannel ?? current?.notifyChannel ?? 'in_app',
         }),
-      }).catch(() => {});
+      }).catch(() => null).then(response => {
+        if (!response?.ok) showToast('메모를 저장하지 못했어요. 목록을 다시 확인해 주세요.');
+      });
     }
   }
 
   async function handleBulkAddWatch(entries: Array<{ targetId: string; memo: string }>) {
-    const existingSet = new Set(watchlist.map((w) => w.targetId));
-    const uniqueNew = entries.filter((e) => !existingSet.has(e.targetId));
-    if (uniqueNew.length === 0) {
-      showToast('이미 모두 관리 목록에 등록되어 있어요.');
-      return;
+    if (!user && !demoEnabled) return false;
+    const uniqueNew = newWatchTargets(entries, watchlist);
+    if (!uniqueNew) {
+      showToast('고유번호 14자리와 등록 수량(최대 500건)을 확인해 주세요.');
+      return false;
     }
-
-    const charge = calculateWatchlistCharge(watchlist.length, uniqueNew.length);
-
+    if (!uniqueNew.length) {
+      showToast('이미 모두 관리 목록에 등록되어 있어요.');
+      return true;
+    }
     if (supabaseConfigured && user) {
-      await fetch('/api/watchlist', {
+      const response = await fetch('/api/watchlist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: uniqueNew }),
-      }).catch(() => {});
+      }).catch(() => null);
+      const data = await response?.json().catch(() => null);
+      if (!response?.ok || typeof data?.added !== 'number') {
+        showToast(data?.message || '일괄 등록 결과를 확인하지 못했어요. 목록을 다시 확인해 주세요.');
+        return false;
+      }
+      await hydrateFromServer();
+      showToast(`${data.added}건을 새로 등록했어요.`);
+      return true;
     }
 
+    const charge = calculateWatchlistCharge(watchlist.length, uniqueNew.length);
     const now = new Date().toISOString();
     setWatchlist((prev) => [
       ...uniqueNew.map((e) => ({
@@ -545,6 +579,7 @@ export default function DeunggiroApp({
     } else {
       showToast(`${uniqueNew.length}건의 관리 물건을 무료로 등록했어요.`);
     }
+    return true;
   }
 
   function handleDocumentsPublished(
@@ -583,7 +618,7 @@ export default function DeunggiroApp({
   }
 
   async function handleRunMonitoringCheck() {
-    if (watchlist.length === 0) return;
+    if ((!user && !demoEnabled) || watchlist.length === 0) return;
     if (supabaseConfigured && user) {
       setCheckingMonitoring(true);
       try {
@@ -601,8 +636,9 @@ export default function DeunggiroApp({
     const propMap = new Map(properties.map((p) => [p.id, p]));
     const newAlerts: AlertItem[] = [];
 
-    setWatchlist((prev) =>
-      prev.map((item, idx) => {
+    // Compute demo alerts synchronously. React can defer or replay updater callbacks.
+    setWatchlist(
+      watchlist.map((item, idx) => {
         // 첫 번째 회차: 기준 상태 확인
         if (nextRound === 1) {
           return { ...item, status: 'normal', lastCheckedAt: now, lastSuccessAt: now };
@@ -667,10 +703,19 @@ export default function DeunggiroApp({
   );
 
   async function handleMarkAllAlertsRead() {
-    setAlerts((prev) => prev.map((a) => ({ ...a, read: true })));
+    const ids = alerts.filter(item => !item.read).map(item => item.id);
+    if (!ids.length) return;
     if (supabaseConfigured && user) {
-      await fetch('/api/monitor/notifications', { method: 'PATCH' }).catch(() => {});
+      const response = await fetch('/api/monitor/notifications', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
+      }).catch(() => null);
+      if (!response?.ok) {
+        showToast('읽음 처리에 실패했어요. 다시 시도해 주세요.');
+        return;
+      }
+      inboxVersion.current++;
     }
+    setAlerts(prev => prev.map(item => ids.includes(item.id) ? { ...item, read: true } : item));
   }
 
   function handleTriggerRealSampleUpload() {
@@ -710,6 +755,7 @@ export default function DeunggiroApp({
   async function handleSignOut() {
     const supabase = getSupabaseBrowserClient();
     if (supabase) await supabase.auth.signOut();
+    inboxVersion.current++;
     setUser(null);
     setCanManageMonitor(false);
     setWatchlist([]);
@@ -929,6 +975,9 @@ export default function DeunggiroApp({
             onDocumentsPublished={handleDocumentsPublished}
             onToast={showToast}
           />
+        )}
+        {user && inboxUnavailable && (tab === 'watchlist' || tab === 'activity') && (
+          <p role="alert" className="page-container">최근 알림과 확인 상태를 불러오지 못했습니다. 표시된 내역이 최신이 아닐 수 있습니다.</p>
         )}
         {tab === 'watchlist' && (
           <WatchlistTab

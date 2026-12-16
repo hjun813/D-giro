@@ -53,12 +53,12 @@ export async function GET() {
   }));
 
   return NextResponse.json(
-    { configured: true, notifications, monitorStates },
+    { configured: true, userId: user.id, notifications, monitorStates },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }
 
-export async function PATCH() {
+export async function PATCH(request: Request) {
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return NextResponse.json({ message: 'Supabase 연결 설정이 필요합니다.' }, { status: 503 });
@@ -71,10 +71,17 @@ export async function PATCH() {
     return NextResponse.json({ message: '로그인이 필요합니다.' }, { status: 401 });
   }
 
+  const body = await request.json().catch(() => null);
+  const ids = body?.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 100 ||
+      ids.some(id => typeof id !== 'string' || !/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id))) {
+    return NextResponse.json({ message: '읽은 알림 목록을 확인해 주세요.' }, { status: 400 });
+  }
   const { error } = await supabase
     .from('notifications')
     .update({ read: true })
     .eq('user_id', user.id)
+    .in('id', ids)
     .eq('read', false);
 
   if (error) {

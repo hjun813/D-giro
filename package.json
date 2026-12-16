@@ -10,7 +10,11 @@
     "build": "next build",
     "start": "next start -p 4173",
     "lint": "next lint",
-    "test": "node --experimental-strip-types --test test/*.test.ts"
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "test:registry:concurrency": "node --test test/registry-concurrency.integration.mjs",
+    "registry:collection": "node --experimental-strip-types scripts/registry-collection.ts",
+    "registry:transport": "node --experimental-strip-types scripts/iros-transport.ts",
+    "test:registry:browser": "node --experimental-strip-types --test test/iros-browser.integration.ts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.6.1",
@@ -21,9 +25,12 @@
     "unpdf": "^2.2.2"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
+    "pg": "8.16.3",
+    "playwright": "1.65.2",
     "typescript": "^5.8.3"
   }
 }
