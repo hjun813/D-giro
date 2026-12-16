@@ -1,0 +1,9 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/lib/
+!src/lib/**
+!scripts/
+!scripts/registry-scheduled-runner.sh
+!scripts/registry-iros-authorized.ts

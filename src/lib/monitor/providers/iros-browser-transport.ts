@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { chromium, errors, type Browser, type Page, type Request, type Response } from 'playwright';
 import type { IrosFailure, IrosPageReply, IrosPageRequest, IrosSessionStatus, IrosTransport } from './iros-provider.ts';
 import { createIrosPortalFlow } from './iros-portal.ts';
+import { loadProtectedIrosSessionState, type IrosOperatorAuthorization } from './iros-session-state.ts';
 import { IrosScreenError } from './iros-unique-number-flow.ts';
 
 export const IROS_ORIGIN = 'https://www.iros.go.kr';
@@ -23,6 +24,7 @@ type LaunchOptions = {
   | { mode: 'fixture'; startUrl: string; flow?: IrosBrowserFlow; headless?: boolean }
   | { mode: 'manual' }
   | { mode: 'live' }
+  | { mode: 'authorized-session'; operatorSession: { storageStatePath: string; authorization: IrosOperatorAuthorization } }
 );
 
 const failure = (reason: IrosFailure): IrosPageReply => ({ kind: 'failure', reason });
@@ -69,22 +71,46 @@ export class PlaywrightIrosTransport implements IrosTransport {
       ? options.flow : createIrosPortalFlow(origin, options.mode === 'fixture' ? 2_000 : 8_000);
   }
 
-  static async launch(options: LaunchOptions): Promise<PlaywrightIrosTransport> {
+  static async launchAuthorizedSession(input: {
+    storageStatePath: string;
+    authorization: IrosOperatorAuthorization;
+  }): Promise<PlaywrightIrosTransport> {
+    return this.launchInternal({ mode: 'authorized-session', operatorSession: input });
+  }
+
+  static async launch(options: Exclude<LaunchOptions, { mode: 'authorized-session' }>): Promise<PlaywrightIrosTransport> {
+    if (!['fixture', 'manual', 'live'].includes(options.mode)) throw new Error('지원하지 않는 브라우저 모드입니다.');
+    return this.launchInternal(options);
+  }
+
+  private static async launchInternal(options: LaunchOptions): Promise<PlaywrightIrosTransport> {
     if (options.mode === 'live' && !IROS_LIVE_ENABLED) throw new Error('LIVE 수집은 비활성화되어 있습니다.');
+    const operatorSession = options.mode === 'authorized-session' ? options.operatorSession : undefined;
+    if (options.mode === 'authorized-session' && (!operatorSession || operatorSession.authorization?.origin !== IROS_ORIGIN ||
+        operatorSession.authorization?.approvedByOperator !== true ||
+        typeof operatorSession.authorization.approvalReference !== 'string' ||
+        !operatorSession.authorization.approvalReference.trim() ||
+        operatorSession.authorization.approvalReference.length > 256 ||
+        !(Date.parse(operatorSession.authorization.expiresAt) > Date.now()))) {
+      throw new Error('운영기관 허용 범위와 유효한 운영자 확인이 필요합니다.');
+    }
+    const storageState = operatorSession
+      ? await loadProtectedIrosSessionState(operatorSession.storageStatePath, IROS_ORIGIN) : undefined;
     const start = options.mode === 'fixture' ? new URL(options.startUrl)
-      : options.mode === 'live' ? new URL(IROS_ORIGIN) : undefined;
+      : options.mode === 'live' || options.mode === 'authorized-session' ? new URL(IROS_ORIGIN) : undefined;
     if (options.mode === 'fixture' && (start.protocol !== 'http:' || !['127.0.0.1', '[::1]'].includes(start.hostname) ||
       start.username || start.password)) {
       throw new Error('Fixture 브라우저는 루프백 HTTP 주소를 사용해야 합니다.');
     }
     const browser = await chromium.launch({
       channel: options.channel ?? 'chrome',
-      headless: options.mode === 'fixture' ? options.headless ?? true : false,
+      headless: options.mode === 'fixture' ? options.headless ?? true : Boolean(operatorSession),
       timeout: 15_000,
     });
     try {
       const context = await browser.newContext({
         acceptDownloads: false,
+        storageState,
         serviceWorkers: options.mode === 'fixture' ? 'block' : 'allow',
       });
       if (options.mode === 'fixture') {
@@ -123,6 +149,17 @@ export class PlaywrightIrosTransport implements IrosTransport {
       return new URL(this.page.url()).origin === this.origin ? 'authenticated' : 'session_expired';
     }
     try {
+      if (this.options.mode === 'authorized-session') {
+        if (!(Date.parse(this.options.operatorSession?.authorization.expiresAt ?? '') > Date.now()) ||
+            new URL(this.page.url()).origin !== this.origin) {
+          this.stoppedStatus = 'access_denied';
+          return this.stoppedStatus;
+        }
+        const status = await this.flow.inspectSession(this.page);
+        if (status === 'auth_required' || status === 'session_expired') this.stoppedStatus = 'session_expired';
+        if (status === 'access_denied' || status === 'rate_limited') this.stoppedStatus = status;
+        return this.stoppedStatus ?? status;
+      }
       return await this.flow.inspectSession(this.page);
     } catch {
       return 'schema_changed';
@@ -143,7 +180,7 @@ export class PlaywrightIrosTransport implements IrosTransport {
   }
 
   queryPage(input: IrosPageRequest): Promise<IrosPageReply> {
-    if (this.options.mode !== 'fixture' && !(this.options.mode === 'live' && IROS_LIVE_ENABLED)) {
+    if (this.options.mode !== 'fixture' && this.options.mode !== 'authorized-session' && !(this.options.mode === 'live' && IROS_LIVE_ENABLED)) {
       return Promise.resolve(failure('access_denied'));
     }
     if (input.page !== 1) return Promise.resolve(failure('partial_response'));
@@ -189,6 +226,11 @@ export class PlaywrightIrosTransport implements IrosTransport {
       }
       if (signal?.aborted) return failure('timeout');
       if (this.page.isClosed() || !this.browser.isConnected()) return failure('network_error');
+      if (this.options.mode === 'authorized-session') {
+        const ready = await this.inspectSession(signal);
+        if (signal?.aborted) return failure('timeout');
+        if (ready !== 'authenticated') return failure(ready);
+      }
 
       const result = await new Promise<IrosPageReply>(resolve => {
         const requests = new Set<Request>();

@@ -46,6 +46,7 @@ npm run dev
    - [0012_registry_wallet_and_alert_coverage.sql](supabase/migrations/0012_registry_wallet_and_alert_coverage.sql)
    - [0013_atomic_registry_summary_publication.sql](supabase/migrations/0013_atomic_registry_summary_publication.sql)
    - [0014_registry_catalog_and_alert_purpose.sql](supabase/migrations/0014_registry_catalog_and_alert_purpose.sql)
+   - [0015_authorized_registry_pilot.sql](supabase/migrations/0015_authorized_registry_pilot.sql)
 3. **Authentication > Providers**에서 Email 인증을 활성화하고 Redirect URL에 `http://localhost:4173/auth/callback`을 등록합니다.
 
 ## 고유번호와 소유자명으로 단건 자동 조회 시험
@@ -85,3 +86,5 @@ REGISTRY_BROWSER_TEST_URL=http://127.0.0.1:4173 node test/registry-mvp-browser.i
 마이그레이션을 적용한 테스트 DB에서 [수동 모니터링 SQL 검수](test/manual-monitor.sql)를 실행하면 구독자 전달, 중복 방지, 저장 실패 시 복구 및 접근 권한을 확인할 수 있습니다.
 
 독립 Mock 수집 워커의 실행 절차, 테스트 증거와 실제 연동 조건은 [수집기 작업 현황](docs/registry-monitoring/PROGRESS.md)을 참고하세요.
+
+직접 자동 조회의 승인 대상 1건 실행기와 평일 18:30 예약 설정은 [직접 조회 예약 실행기](docs/registry-monitoring/SCHEDULED_RUNNER.md)를 참고하세요. 기본값은 외부 요청 없는 사전 점검입니다.

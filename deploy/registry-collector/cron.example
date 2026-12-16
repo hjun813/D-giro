@@ -1,0 +1,6 @@
+# Example only: use a host/managed scheduler configured in UTC.
+# 09:30 UTC Mon-Fri == 18:30 Asia/Seoul Mon-Fri.
+# Leave this disabled until deployment, credentials and approvals are reviewed.
+# Replace placeholders with approved absolute paths and a verified digest.
+# Default preflight starts no Chrome and makes no site or database requests.
+# 30 9 * * 1-5 docker run --rm --init --platform linux/amd64 --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,size=256m --shm-size=256m --cap-drop=ALL --security-opt=no-new-privileges --env-file /etc/deunggiro/registry-runner.env -e REGISTRY_IROS_RUN_MODE=preflight --mount type=bind,src=/etc/deunggiro/iros-pilot.json,dst=/run/registry-private/iros-pilot.json,readonly --mount type=bind,src=/etc/deunggiro/iros-session.json,dst=/run/registry-private/iros-session.json,readonly --mount type=bind,src=/var/lib/deunggiro/registry-attempts,dst=/var/lib/registry-attempts IMAGE@sha256:DIGEST
