@@ -1,12 +1,24 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { calculateWatchlistCharge, POINTS_CONFIG } from '@/lib/points-config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 import { newWatchTargets, watchTargetId } from '@/lib/monitor/watch-target';
+
+function insufficientPoints(details: string | null) {
+  let breakdown = '';
+  try {
+    const points = JSON.parse(details || '{}');
+    if (Number.isSafeInteger(points.required) && Number.isSafeInteger(points.available)) {
+      breakdown = ` (필요 ${points.required.toLocaleString('ko-KR')}P · 보유 ${points.available.toLocaleString('ko-KR')}P)`;
+    }
+  } catch { /* Some gateways omit error details. */ }
+  return NextResponse.json({
+    message: `등록에 필요한 포인트가 부족해요${breakdown}. 등록 건수를 줄이거나 공유 가능한 최신 등기를 올려 포인트를 모아 주세요.`,
+  }, { status: 409 });
+}
 
 async function loadWatchlist(supabase: NonNullable<Awaited<ReturnType<typeof createSupabaseServerClient>>>, userId: string) {
   const { data, error } = await supabase
     .from('watchlists')
-    .select('target_id, memo, notify_channel, created_at')
+    .select('target_id, memo, notify_channel, created_at, alert_plan, alert_paid_until')
     .eq('user_id', userId)
     .order('created_at', { ascending: false });
 
@@ -16,6 +28,8 @@ async function loadWatchlist(supabase: NonNullable<Awaited<ReturnType<typeof cre
       memo: row.memo || '',
       notifyChannel: row.notify_channel || 'in_app',
       createdAt: row.created_at,
+      alertPlan: row.alert_plan,
+      alertPaidUntil: row.alert_paid_until,
     }));
   }
 
@@ -63,13 +77,11 @@ export async function PUT(request: NextRequest) {
   const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
   const watched = body?.watched;
   const memo = typeof body?.memo === 'string' ? body.memo.slice(0, 120) : undefined;
-  const notifyChannel = ['in_app', 'kakao', 'sms'].includes(body?.notifyChannel) ? body.notifyChannel : 'in_app';
+  let pointsCharged = 0;
 
   if (!targetId || typeof watched !== 'boolean') {
     return NextResponse.json({ message: '저장할 등기 대상을 확인해 주세요.' }, { status: 400 });
   }
-
-  let pointsCharged = 0;
 
   if (watched) {
     if (!watchTargetId(targetId)) {
@@ -79,36 +91,16 @@ export async function PUT(request: NextRequest) {
         return NextResponse.json({ message: '부동산 고유번호가 확인된 물건만 등록할 수 있어요.' }, { status: 400 });
       }
     }
-    // 기존 등록 목록을 확인해 메모·채널 수정 시 중복 차감을 방지하고, 무료 1건 초과 여부 계산
-    const existingItems = await loadWatchlist(supabase, user.id);
-    const alreadyWatched = existingItems.some((item) => item.targetId === targetId);
-
-    const payload: Record<string, any> = { user_id: user.id, target_id: targetId, notify_channel: notifyChannel };
-    if (memo !== undefined) payload.memo = memo;
-
-    let { error } = await supabase.from('watchlists').upsert(payload, { onConflict: 'user_id,target_id' });
-    if (error) {
-      // Fallback without 0003 columns
-      const retry = await supabase.from('watchlists').upsert({ user_id: user.id, target_id: targetId }, { onConflict: 'user_id,target_id' });
-      error = retry.error;
+    const { data, error } = await supabase.rpc('register_watchlist_items', {
+      p_items: [{ target_id: targetId, memo: memo ?? '' }],
+    }).single<{ added: number; points_charged: number }>();
+    if (error?.message === 'watchlist_points_insufficient') {
+      return insufficientPoints(error.details);
     }
-    if (error) {
+    if (error || !data) {
       return NextResponse.json({ message: '관심 물건을 저장하지 못했어요.' }, { status: 500 });
     }
-
-    if (!alreadyWatched) {
-      const charge = calculateWatchlistCharge(existingItems.length, 1);
-      pointsCharged = charge.totalCost;
-      if (pointsCharged > 0) {
-        await supabase.from('point_ledger').insert({
-          user_id: user.id,
-          delta: -pointsCharged,
-          reason: 'monitor_subscribe',
-          ref_id: targetId,
-          note: `${targetId} 변동 알림 추가 구독 (월 ${POINTS_CONFIG.monitorCost}${POINTS_CONFIG.unit})`,
-        }).then(() => {}, () => {});
-      }
-    }
+    pointsCharged = data.points_charged;
   } else {
     const { error } = await supabase
       .from('watchlists')
@@ -170,38 +162,19 @@ export async function POST(request: NextRequest) {
   if (!additions.length) {
     return NextResponse.json({ configured: true, added: 0, pointsCharged: 0, items: existingItems });
   }
-  const rows = additions.map((item) => ({
-    user_id: user.id,
-    target_id: item.targetId,
-    memo: typeof item.memo === 'string' ? item.memo.slice(0, 120) : '',
-    notify_channel: ['in_app', 'kakao', 'sms'].includes(item.notifyChannel || '') ? item.notifyChannel : 'in_app',
-  }));
-
-  let { error } = await supabase.from('watchlists').upsert(rows, { onConflict: 'user_id,target_id' });
-  if (error) {
-    const retry = await supabase
-      .from('watchlists')
-      .upsert(rows.map((r) => ({ user_id: r.user_id, target_id: r.target_id })), { onConflict: 'user_id,target_id' });
-    error = retry.error;
+  const { data, error } = await supabase.rpc('register_watchlist_items', {
+    p_items: additions.map(item => ({ target_id: item.targetId, memo: item.memo ?? '' })),
+  }).single<{ added: number; points_charged: number }>();
+  if (error?.message === 'watchlist_points_insufficient') {
+    return insufficientPoints(error.details);
   }
-
-  if (error) {
+  if (error || !data) {
     return NextResponse.json({ message: '일괄 등록에 실패했어요.' }, { status: 500 });
-  }
-
-  const charge = calculateWatchlistCharge(existingItems.length, rows.length);
-  if (charge.totalCost > 0) {
-    await supabase.from('point_ledger').insert({
-      user_id: user.id,
-      delta: -charge.totalCost,
-      reason: 'monitor_subscribe',
-      note: `변동 알림 ${charge.paidCount}건 추가 구독 (월 건당 ${POINTS_CONFIG.monitorCost}${POINTS_CONFIG.unit})`,
-    }).then(() => {}, () => {});
   }
 
   const items = await loadWatchlist(supabase, user.id);
   return NextResponse.json(
-    { configured: true, added: rows.length, pointsCharged: charge.totalCost, items },
+    { configured: true, added: data.added, pointsCharged: data.points_charged, items },
     { status: 201 },
   );
 }

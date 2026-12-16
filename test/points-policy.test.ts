@@ -43,7 +43,7 @@ test('등기 등록 포인트는 해당 물건의 최신 등기에 한해서만 
   assert.equal(isNewerRegistryDocument('2026-11-26T23:00:00Z', '2026-11-27T01:00:00Z'), false);
 });
 
-test('관심 등록/알림은 단건(1건) 무료, 이후 추가 건마다 월 30P를 차감한다', () => {
+test('관심 등록/알림은 단건(1건) 무료, 이후 등록 시 건마다 30P를 차감한다', () => {
   assert.equal(POINTS_CONFIG.freeWatchlistCount, 1);
   assert.equal(POINTS_CONFIG.monitorCost, 30);
 

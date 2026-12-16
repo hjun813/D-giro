@@ -1,271 +1,194 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
+import { isTestSamplePropertyId } from '@/lib/demo-catalog';
+import { hasRegistryShareAuthorization, registryDocumentTarget } from '@/lib/document-sharing';
 import { extractPdfText } from '@/lib/pdf-extract';
-import { isNewerRegistryDocument, POINTS_CONFIG } from '@/lib/points-config';
 import { parseKoreanRegistryText } from '@/lib/registry-parser';
 import { getSupabaseConfig } from '@/lib/supabase/config';
 import { createSupabaseAdminClient, createSupabaseServerClient } from '@/lib/supabase/server';
 import { maxSampleBytes } from '@/lib/uploads';
 
 export const runtime = 'nodejs';
+const noCache = { headers: { 'Cache-Control': 'private, no-store' } };
 
 export async function GET(request: NextRequest) {
   const { configured } = getSupabaseConfig();
-  if (!configured) {
-    return NextResponse.json({ configured: false, documents: [], properties: [] }, { headers: { 'Cache-Control': 'no-store' } });
-  }
-  const supabase = await createSupabaseServerClient();
-  if (!supabase) {
-    return NextResponse.json({ configured: false, documents: [], properties: [] }, { headers: { 'Cache-Control': 'no-store' } });
-  }
+  const supabase = configured ? await createSupabaseServerClient() : null;
+  if (!supabase) return NextResponse.json({ configured: false, documents: [], properties: [] }, noCache);
 
-  const propertyId = request.nextUrl.searchParams.get('propertyId')?.trim();
   const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return NextResponse.json({ configured: true, documents: [], properties: [] }, { ...noCache, status: 401 });
 
-  let docQuery = supabase
+  const propertyId = request.nextUrl.searchParams.get('propertyId')?.trim() || null;
+  let ownerQuery = supabase
     .from('registry_documents')
-    .select('id, property_id, uploaded_by, file_sha256, storage_path, status, issued_at, owner_masked, ownership_cause, mortgage_amount, creditor, rank_label, reflected_event_id, created_at')
+    .select('id, property_id, storage_path, status, issued_at, owner_masked, ownership_cause, mortgage_amount, creditor, rank_label, reflected_event_id, created_at')
+    .eq('uploaded_by', user.id)
     .eq('status', 'published')
     .order('issued_at', { ascending: false, nullsFirst: false })
-    .order('created_at', { ascending: false })
-    .limit(300);
-
-  if (propertyId) docQuery = docQuery.eq('property_id', propertyId);
-
-  const [{ data: documents, error: docError }, { data: properties }] = await Promise.all([
-    docQuery,
-    supabase
-      .from('properties')
-      .select('id, pnu, registry_unique_no, location_name, address, property_type, building_name, unit_name, area_text, structure')
-      .order('created_at', { ascending: false })
-      .limit(300),
-  ]);
-
-  if (docError) {
-    return NextResponse.json({ configured: true, documents: [], properties: [], error: '공유 문서를 불러오지 못했어요.' }, { status: 500 });
+    .order('created_at', { ascending: false }).limit(300);
+  let propertyQuery = supabase
+    .from('properties')
+    .select('id, pnu, registry_unique_no, location_name, address, property_type, building_name, unit_name, area_text, structure')
+    .order('created_at', { ascending: false }).limit(300);
+  if (propertyId) {
+    ownerQuery = ownerQuery.eq('property_id', propertyId);
+    propertyQuery = propertyQuery.eq('id', propertyId);
   }
 
-  const sanitizedDocs = (documents || []).map((doc) => ({
-    id: doc.id,
-    property_id: doc.property_id,
-    file_sha256: doc.file_sha256,
-    has_pdf: Boolean(doc.storage_path),
-    status: doc.status,
-    issued_at: doc.issued_at,
-    owner_masked: doc.owner_masked,
-    ownership_cause: doc.ownership_cause,
-    mortgage_amount: doc.mortgage_amount,
-    creditor: doc.creditor,
-    rank_label: doc.rank_label,
-    reflected_event_id: doc.reflected_event_id,
-    created_at: doc.created_at,
-    uploaded_by_me: Boolean(user && doc.uploaded_by === user.id),
-  }));
+  const [shared, own, properties] = await Promise.all([
+    supabase.rpc('list_shared_registry_summaries', { p_property_id: propertyId }),
+    ownerQuery,
+    propertyQuery,
+  ]);
+  if (shared.error || own.error || properties.error) {
+    return NextResponse.json(
+      { configured: true, documents: [], properties: [], error: '등기 요약을 불러오지 못했어요.' },
+      { ...noCache, status: 503 },
+    );
+  }
 
-  return NextResponse.json(
-    { configured: true, documents: sanitizedDocs, properties: properties || [] },
-    { headers: { 'Cache-Control': 'no-store' } },
-  );
+  // Do not send storage paths or document fingerprints, even for the owner.
+  const summaries = (shared.data || []).map((row) => ({
+    id: row.id,
+    property_id: row.property_id,
+    issued_at: row.issued_at,
+    created_at: row.created_at,
+    status: 'published',
+    has_pdf: false,
+    uploaded_by_me: false,
+  }));
+  const originals = (own.data || []).map(({ storage_path, ...row }) => ({
+    ...row, has_pdf: Boolean(storage_path), uploaded_by_me: true,
+  }));
+  const documents = [...new Map([...summaries, ...originals].map((row) => [row.id, row])).values()]
+    .sort((a, b) => Date.parse(b.issued_at || b.created_at) - Date.parse(a.issued_at || a.created_at))
+    .slice(0, 300);
+  return NextResponse.json({ configured: true, documents, properties: properties.data || [] }, noCache);
 }
 
 export async function POST(request: NextRequest) {
   const supabase = await createSupabaseServerClient();
-  if (!supabase) {
-    return NextResponse.json({ message: 'Supabase 연결 설정이 필요합니다.' }, { status: 503 });
-  }
+  if (!supabase) return NextResponse.json({ message: 'Supabase 연결 설정이 필요합니다.' }, { status: 503 });
   const { data: { user } } = await supabase.auth.getUser();
-  if (!user) {
-    return NextResponse.json({ message: '등기 PDF를 공유하려면 로그인해 주세요.' }, { status: 401 });
-  }
+  if (!user) return NextResponse.json({ message: '등기 요약을 공유하려면 로그인해 주세요.' }, { status: 401 });
+
+  const admin = createSupabaseAdminClient();
+  if (!admin) return NextResponse.json({ message: '안전한 등기 공유 저장소가 설정되지 않았어요.' }, { status: 503 });
 
   try {
     const formData = await request.formData();
+    if (!hasRegistryShareAuthorization(formData, 'shareScope')) {
+      return NextResponse.json({ message: '공유 권한과 개인정보를 확인하고 요약 공유에 동의해 주세요.' }, { status: 422 });
+    }
     const file = formData.get('file');
     const requestedPropertyId = String(formData.get('propertyId') || '').trim();
-
-    if (!(file instanceof File) || file.size === 0) {
+    if (!(file instanceof File) || file.size === 0 || !/\.pdf$/i.test(file.name)) {
       return NextResponse.json({ message: '등록할 PDF 파일을 선택해 주세요.' }, { status: 400 });
-    }
-    if (!/\.pdf$/i.test(file.name)) {
-      return NextResponse.json({ message: '등기부등본 공유는 PDF 파일만 지원해요.' }, { status: 400 });
     }
     if (file.size > maxSampleBytes) {
       return NextResponse.json({ message: '5 MB 이하의 PDF 파일을 선택해 주세요.' }, { status: 400 });
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
-    if (bytes.length < 4 || Buffer.from(bytes.subarray(0, 4)).toString() !== '%PDF') {
+    if (Buffer.from(bytes.subarray(0, 4)).toString() !== '%PDF') {
       return NextResponse.json({ message: '올바른 PDF 파일이 아니에요.' }, { status: 400 });
     }
-
-    // Storage 업로드용 원본 버퍼를 분리 보관 (텍스트 추출 중 ArrayBuffer detach 방지)
+    // Extracting text can detach the PDF input buffer.
     const uploadBuffer = Buffer.from(bytes);
     const fileSha256 = createHash('sha256').update(uploadBuffer).digest('hex');
     const rawText = await extractPdfText(bytes);
-    if (!rawText.trim()) {
-      return NextResponse.json(
-        { status: 'unreadable', message: 'PDF에서 텍스트를 추출하지 못했어요. 인터넷등기소 전자발급 PDF를 올려 주세요.' },
-        { status: 422 },
-      );
-    }
-
     const parsed = parseKoreanRegistryText(rawText);
+    if (!rawText.trim() || !parsed.issuedAt || !Number.isFinite(Date.parse(parsed.issuedAt)) || Date.parse(parsed.issuedAt) > Date.now()) {
+      return NextResponse.json({ status: 'unreadable', message: 'PDF 내용이나 발급일을 확인하지 못했어요.' }, { status: 422 });
+    }
     if (parsed.exposedRrnCount > 0) {
       return NextResponse.json(
-        {
-          status: 'pii_blocked',
-          parsed,
-          message: `주민등록번호 13자리가 노출된 PDF(${parsed.exposedRrnCount}건)는 공유할 수 없어요. 주민등록번호 미공개(뒷자리 별표)로 발급한 PDF를 올려 주세요.`,
-        },
+        { status: 'pii_blocked', message: '주민등록번호 13자리가 노출된 파일은 등록할 수 없어요.' },
+        { status: 422 },
+      );
+    }
+    const propertyId = registryDocumentTarget(parsed.registryUniqueNo, requestedPropertyId);
+    if (!propertyId || !parsed.address) {
+      return NextResponse.json(
+        { status: 'unreadable', message: 'PDF의 주소·부동산 고유번호를 확인하고 선택한 물건과 일치하는지 확인해 주세요.' },
         { status: 422 },
       );
     }
 
-    const propertyId = requestedPropertyId || (parsed.registryUniqueNo ? `iros:${parsed.registryUniqueNo}` : '');
-    if (!propertyId) {
-      return NextResponse.json(
-        { status: 'unreadable', message: '문서에서 부동산 고유번호를 식별하지 못했어요. 고유번호가 포함된 인터넷등기소 PDF를 올려 주세요.' },
-        { status: 422 },
-      );
+    if (isTestSamplePropertyId(propertyId)) {
+      return NextResponse.json({ message: '예시 PDF는 서비스에 공유하거나 포인트로 적립할 수 없어요.' }, { status: 422 });
     }
 
-    // 중복 파일 확인과 기존 최신 등기 발급일시 조회를 병렬 실행
-    const [{ data: existing }, { data: latestRows }] = await Promise.all([
-      supabase
-        .from('registry_documents')
-        .select('id, property_id')
-        .eq('property_id', propertyId)
-        .eq('file_sha256', fileSha256)
-        .eq('status', 'published')
-        .limit(1),
-      supabase
-        .from('registry_documents')
-        .select('issued_at')
-        .eq('property_id', propertyId)
-        .eq('status', 'published')
-        .order('issued_at', { ascending: false, nullsFirst: false })
-        .limit(1),
-    ]);
-
-    if (existing && existing.length > 0) {
-      // properties 메타데이터가 누락된 기존 문서가 있다면 중복 업로드 시에도 자동 복구한다.
-      if (parsed.address || parsed.buildingName) {
-        await supabase
-          .from('properties')
-          .upsert({
-            id: propertyId,
-            registry_unique_no: parsed.registryUniqueNo,
-            location_name: parsed.buildingName || '등록 부동산',
-            address: parsed.address || '주소 미확인',
-            property_type: parsed.propertyType,
-            building_name: parsed.buildingName || '등기 대상',
-            unit_name: parsed.unitName || null,
-            area_text: parsed.areaText || null,
-            structure: parsed.structure || null,
-          }, { onConflict: 'id' })
-          .then(() => {}, () => {});
-      }
-      return NextResponse.json({
-        status: 'duplicate',
-        propertyId,
-        parsed,
-        pointsAwarded: 0,
-        message: '이미 공유된 동일한 등기 PDF 파일이에요.',
-      });
+    // A duplicate check never discloses another uploader or the original file.
+    // An older (unconsented) upload does not count as a published summary.
+    const base = () => admin.from('registry_documents')
+      .select('id, issued_at')
+      .eq('property_id', propertyId).eq('status', 'published')
+      .not('summary_shared_at', 'is', null).eq('pii_safe', true);
+    const existing = await base().eq('file_sha256', fileSha256).limit(1);
+    if (existing.error) throw new Error('summary schema unavailable');
+    if (existing.data?.length) {
+      return NextResponse.json({ status: 'duplicate', propertyId, pointsAwarded: 0, message: '이미 공유된 등기 요약이에요.' }, noCache);
     }
 
-    const existingLatestIssuedAt = latestRows?.[0]?.issued_at || null;
-    const candidateIssuedAt = parsed.issuedAt || new Date().toISOString();
-    const isLatestForProperty = isNewerRegistryDocument(candidateIssuedAt, existingLatestIssuedAt);
+    const { error: propertyError } = await admin.from('properties').upsert({
+      id: propertyId,
+      registry_unique_no: parsed.registryUniqueNo,
+      location_name: parsed.buildingName || '등록 부동산',
+      address: parsed.address,
+      property_type: parsed.propertyType,
+      building_name: parsed.buildingName || '등기 대상',
+      unit_name: parsed.unitName || null,
+      area_text: parsed.areaText || null,
+      structure: parsed.structure || null,
+    }, { onConflict: 'id', ignoreDuplicates: true });
+    if (propertyError) throw new Error('property save failed');
 
-    // 원본 PDF Storage 업로드(upsert: true)와 properties 메타데이터 upsert를 병렬 실행
-    if (uploadBuffer.byteLength === 0) {
-      return NextResponse.json(
-        { message: 'PDF 원본 데이터가 비어 있어 저장할 수 없어요.' },
-        { status: 500 },
-      );
-    }
-    const storagePath = `${user.id}/${fileSha256}.pdf`;
-    const storageClient = createSupabaseAdminClient() ?? supabase;
-    const [uploadResult] = await Promise.all([
-      storageClient.storage.from('registry-originals').upload(storagePath, uploadBuffer, {
-        contentType: 'application/pdf',
-        upsert: true,
-      }),
-      parsed.address || parsed.buildingName
-        ? supabase.from('properties').upsert({
-            id: propertyId,
-            registry_unique_no: parsed.registryUniqueNo,
-            location_name: parsed.buildingName || '등록 부동산',
-            address: parsed.address || '주소 미확인',
-            property_type: parsed.propertyType,
-            building_name: parsed.buildingName || '등기 대상',
-            unit_name: parsed.unitName || null,
-            area_text: parsed.areaText || null,
-            structure: parsed.structure || null,
-          }, { onConflict: 'id' })
-        : Promise.resolve({ error: null }),
-    ]);
+    const storagePath = `${user.id}/${randomUUID()}.pdf`;
+    const { error: uploadError } = await admin.storage.from('registry-originals').upload(storagePath, uploadBuffer, {
+      contentType: 'application/pdf',
+      upsert: false,
+    });
+    if (uploadError) throw new Error('original storage failed');
 
-    if (uploadResult.error) {
-      console.error('Supabase storage upload failed:', uploadResult.error.message);
-      return NextResponse.json(
-        {
-          message: `PDF 원본 파일 저장에 실패했어요 (${uploadResult.error.message}). Supabase Storage 버킷(registry-originals) 설정을 확인해 주세요.`,
-        },
-        { status: 500 },
-      );
-    }
-
-    // 공유 문서 등록
-    const { data: inserted, error: insertError } = await supabase
-      .from('registry_documents')
-      .insert({
+    const { data: publication, error: insertError } = await admin.rpc('publish_registry_summary', {
+      p_document: {
         property_id: propertyId,
         uploaded_by: user.id,
         file_sha256: fileSha256,
         storage_path: storagePath,
-        status: 'published',
-        issued_at: candidateIssuedAt,
+        pii_safe: true,
+        issued_at: parsed.issuedAt,
         owner_masked: parsed.ownerMasked,
         ownership_cause: parsed.ownershipCause || null,
         mortgage_amount: parsed.mortgageAmount,
         creditor: parsed.creditor || null,
         rank_label: parsed.rankLabel || null,
-      })
-      .select('id, property_id, file_sha256, status, issued_at, owner_masked, ownership_cause, mortgage_amount, creditor, rank_label, reflected_event_id, created_at')
-      .single();
-
-    if (insertError) {
-      console.error('Supabase insert registry_documents failed:', insertError.message);
-      return NextResponse.json(
-        { message: 'Supabase에 등기 자료를 저장하지 못했어요. DB 마이그레이션 적용 여부를 확인해 주세요.' },
-        { status: 500 },
-      );
+      },
+    });
+    const inserted = publication?.document;
+    if (insertError || !inserted) {
+      // Only remove the object on a definitive database rejection. A gateway
+      // timeout can hide an already-committed publication.
+      if (insertError?.code === '23505' || insertError?.code === '22023' || insertError?.code === '23503') {
+        await admin.storage.from('registry-originals').remove([storagePath]).catch(() => {});
+      }
+      if (insertError?.code === '23505') return NextResponse.json({
+        status: 'duplicate', propertyId, pointsAwarded: 0, message: '이미 공유된 등기 요약이에요.',
+      }, noCache);
+      throw new Error('summary save failed');
     }
 
-    // 최신 등기에 한해서만 포인트 적립 (best-effort: 0003 마이그레이션 미적용 시에도 등록은 유지)
-    const pointsAwarded = isLatestForProperty ? POINTS_CONFIG.uploadReward : 0;
-    if (pointsAwarded > 0) {
-      await supabase.from('point_ledger').insert({
-        user_id: user.id,
-        delta: pointsAwarded,
-        reason: 'upload_reward',
-        ref_id: inserted.id,
-        note: `${parsed.address || propertyId} 최신 등기 PDF 공유`,
-      }).then(() => {}, () => {});
-    }
-
+    const pointsAwarded = Number(publication.pointsAwarded) || 0;
     return NextResponse.json({
-      status: 'published',
-      propertyId,
-      parsed,
+      status: 'published', propertyId, parsed,
       document: { ...inserted, has_pdf: true, uploaded_by_me: true },
-      isLatestForProperty,
-      pointsAwarded,
-    }, { status: 201 });
-  } catch (error: any) {
-    console.error('Document upload failed:', error?.message || error);
-    return NextResponse.json({ message: '등기 PDF를 처리하지 못했어요. 잠시 뒤 다시 시도해 주세요.' }, { status: 500 });
+      isLatestForProperty: pointsAwarded > 0, pointsAwarded,
+    }, { ...noCache, status: 201 });
+  } catch {
+    // Never expose parser diagnostics, customer data or storage object names.
+    console.error('Registry summary upload failed');
+    return NextResponse.json({ message: '등기 요약을 등록하지 못했어요. 잠시 뒤 다시 시도해 주세요.' }, { status: 500 });
   }
 }

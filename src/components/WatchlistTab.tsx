@@ -1,22 +1,26 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   type RegistryDocumentItem,
   type RegistryProperty,
   type WatchItem,
 } from '@/lib/demo-catalog';
 import { POINTS_CONFIG } from '@/lib/points-config';
+import { parseWatchlistBulkText, watchTargetId } from '@/lib/monitor/watch-target';
 
 interface WatchlistTabProps {
   isLoggedIn: boolean;
+  focusPropertyUid?: string | null;
   properties: RegistryProperty[];
   documents: RegistryDocumentItem[];
   watchlist: WatchItem[];
   canManageMonitor: boolean;
   usesSavedMonitoring: boolean;
   checkingMonitoring: boolean;
+  renewingAlerts: boolean;
+  onRenewAlerts: (expectedCount: number, targetId?: string) => void;
   onOpenDetail: (property: RegistryProperty) => void;
   onRemoveWatch: (targetId: string) => void;
   onUpdateWatchMeta: (
@@ -60,12 +64,15 @@ function formatCompactDateTime(iso: string | null | undefined): string {
 
 export default function WatchlistTab({
   isLoggedIn,
+  focusPropertyUid,
   properties,
   documents,
   watchlist,
   canManageMonitor,
   usesSavedMonitoring,
   checkingMonitoring,
+  renewingAlerts,
+  onRenewAlerts,
   onOpenDetail,
   onRemoveWatch,
   onUpdateWatchMeta,
@@ -79,8 +86,32 @@ export default function WatchlistTab({
   const [bulkOpen, setBulkOpen] = useState(false);
   const [bulkText, setBulkText] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [bulkError, setBulkError] = useState('');
+
+  useEffect(() => {
+    if (!focusPropertyUid) return;
+    setSearch(focusPropertyUid);
+    setStatusFilter('all');
+  }, [focusPropertyUid]);
+
 
   const propMap = useMemo(() => new Map(properties.map((p) => [p.id, p])), [properties]);
+  const bulkEstimate = useMemo(() => {
+    if (!bulkOpen || !bulkText.trim()) return null;
+    const parsed = parseWatchlistBulkText(bulkText);
+    if (parsed.ok === false) return null;
+    const existing = new Set(watchlist.map(item =>
+      watchTargetId(item.targetId) ?? watchTargetId(propMap.get(item.targetId)?.registryUniqueNo),
+    ).filter(Boolean));
+    const added = parsed.entries.filter(item => !existing.has(item.targetId)).length;
+    const free = watchlist.some(item => item.alertPlan !== 'paid') ? 0 : POINTS_CONFIG.freeWatchlistCount;
+    return Math.max(0, added - free) * POINTS_CONFIG.monitorCost;
+  }, [bulkOpen, bulkText, watchlist, propMap]);
+
+  const paused = (item: WatchItem) => item.alertPlan === 'paid' && Number.isFinite(Date.parse(item.alertPaidUntil || ''))
+    && Date.parse(item.alertPaidUntil || '') <= Date.now();
+  const pausedCount = watchlist.filter(paused).length;
+
   const latestDocMap = useMemo(() => {
     const map = new Map<string, RegistryDocumentItem>();
     for (const doc of documents) {
@@ -112,6 +143,8 @@ export default function WatchlistTab({
       if (statusFilter === 'normal' && (item.status !== 'normal' || !item.lastSuccessAt)) return false;
       if (!q) return true;
       const prop = propMap.get(item.targetId);
+      const uid = watchTargetId(q);
+      if (uid && (watchTargetId(item.targetId) === uid || watchTargetId(prop?.registryUniqueNo) === uid)) return true;
       const hay = [
         item.targetId,
         item.memo,
@@ -137,17 +170,13 @@ export default function WatchlistTab({
   async function handleBulkSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (submitting) return;
-    const lines = bulkText
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-
-    const entries = lines.map((line) => {
-      const [rawKey, ...rest] = line.split(/[,\t]/);
-      const key = rawKey.trim();
-      const targetId = key.startsWith('iros:') ? key : `iros:${key}`;
-      return { targetId, memo: rest.join(' ').trim() };
-    });
+    const parsed = parseWatchlistBulkText(bulkText);
+    if (parsed.ok === false) {
+      setBulkError(parsed.message);
+      return;
+    }
+    setBulkError('');
+    const { entries } = parsed;
 
     if (entries.length > 0) {
       setSubmitting(true);
@@ -250,7 +279,7 @@ export default function WatchlistTab({
           className={`wl-stat-cell ${statusFilter === 'needs_update' ? 'is-active' : ''}`}
           onClick={() => setStatusFilter('needs_update')}
         >
-          <span className="wl-stat-label">PDF 갱신 필요</span>
+          <span className="wl-stat-label">등기 확인 필요</span>
           <strong className={`wl-stat-value tabular ${counts.needsUpdate > 0 ? 'tone-warning' : 'tone-zero'}`}>
             {counts.needsUpdate}건
           </strong>
@@ -270,6 +299,19 @@ export default function WatchlistTab({
         </button>
       </section>
 
+      {pausedCount > 0 && (
+        <section className="card-panel bulk-box" aria-label="만료된 알림">
+          <div className="bulk-box-head">
+            <h3>알림이 멈춘 물건 {pausedCount}건</h3>
+            <p>관심 목록과 메모는 그대로예요. 포인트로 연장하면 30일간 다시 앱 알림을 받을 수 있어요.</p>
+          </div>
+          <button type="button" className="btn btn-soft btn-sm" disabled={renewingAlerts}
+            onClick={() => onRenewAlerts(pausedCount)}>
+            {pausedCount}건 연장 · {(pausedCount * POINTS_CONFIG.monitorCost).toLocaleString('ko-KR')}P
+          </button>
+        </section>
+      )}
+
       {bulkOpen && (
         <form className="card-panel bulk-box" onSubmit={handleBulkSubmit}>
           <div className="bulk-box-head">
@@ -280,9 +322,14 @@ export default function WatchlistTab({
             disabled={submitting}
             rows={4}
             value={bulkText}
-            onChange={(e) => setBulkText(e.target.value)}
+            onChange={(e) => { setBulkText(e.target.value); setBulkError(''); }}
+            aria-label="일괄 등록할 부동산 고유번호와 메모"
+            aria-invalid={Boolean(bulkError)}
+            aria-describedby={bulkError ? 'watchlist-bulk-error' : undefined}
             placeholder={'1146-2024-001001, 강남 담보 #1\n1150-2024-001002, 반포 전세집'}
           />
+          {bulkError && <p id="watchlist-bulk-error" role="alert">{bulkError}</p>}
+          {bulkEstimate !== null && <p>예상 차감: {bulkEstimate.toLocaleString('ko-KR')}P</p>}
           <div className="bulk-box-actions">
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setBulkOpen(false)}>
               취소
@@ -330,7 +377,7 @@ export default function WatchlistTab({
             </button>
           </div>
           <span className="wl-empty-caption tabular">
-            {POINTS_CONFIG.freeWatchlistCount}건 무료 · 추가 건당 월 {POINTS_CONFIG.monitorCost}{POINTS_CONFIG.unit}
+            첫 관심 물건 무료 · 추가 알림 30일에 건당 30P
           </span>
         </div>
       ) : (
@@ -419,7 +466,7 @@ export default function WatchlistTab({
                             {item.needsUpdate && <span className="badge badge-warning">갱신 필요</span>}
                           </div>
                         ) : (
-                          <span className="wl-muted-nowrap">공유 PDF 없음</span>
+                          <span className="wl-muted-nowrap">공유 등기 없음</span>
                         )}
                       </td>
 
@@ -471,6 +518,12 @@ export default function WatchlistTab({
                             <path d="m6 9 6 6 6-6" />
                           </svg>
                         </div>
+                        {item.alertPlan === 'paid' && (paused(item) ? (
+                          <button type="button" className="btn btn-soft btn-sm" disabled={renewingAlerts}
+                            onClick={() => onRenewAlerts(1, item.targetId)}>30일 연장 · {POINTS_CONFIG.monitorCost}P</button>
+                        ) : (
+                          <small className="cell-sub">{formatCompactDateTime(item.alertPaidUntil)}까지</small>
+                        ))}
                       </td>
 
                       <td className="col-actions align-right">

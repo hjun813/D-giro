@@ -18,11 +18,22 @@ interface PropertyDetailModalProps {
   watchBusy: boolean;
   onOpenPdfNewWindow: (property: RegistryProperty, doc: RegistryDocumentItem) => void;
   onToggleWatch: (property: RegistryProperty) => void;
+  onSummaryOpened?: () => void;
   onClose: () => void;
 }
 
+type ViewedSummary = {
+  issuedAt: string | null;
+  ownershipCause: string | null;
+  mortgageAmount: number | null;
+  rankLabel: string | null;
+  pointsCharged: number;
+  dailyViewsUsed: number;
+  dailyFreeViews: number;
+};
+
 function cleanDisplayAddress(address: string, buildingName: string): string {
-  if (!address) return '상세 주소는 PDF 원문에서 확인하세요';
+  if (!address) return '상세 주소 정보 없음';
   const baseName = buildingName.split(' ')[0]?.trim();
   if (baseName && baseName.length >= 2 && address.includes(baseName)) {
     return address.replace(baseName, '').replace(/\s+/g, ' ').trim();
@@ -31,7 +42,8 @@ function cleanDisplayAddress(address: string, buildingName: string): string {
 }
 
 function summarizeRights(doc: RegistryDocumentItem | null): { text: string; tone: 'danger' | 'neutral' | 'clean' } {
-  if (!doc) return { text: '공유된 등본 없음', tone: 'neutral' };
+  if (!doc) return { text: '공유된 등기 요약 없음', tone: 'neutral' };
+  if (doc.source === 'supabase' && !doc.uploadedByMe) return { text: '요약 열람 후 확인', tone: 'neutral' };
   const hasRisk = doc.riskFlags && doc.riskFlags.length > 0;
   const hasMortgage = Boolean(doc.mortgageAmount && doc.mortgageAmount > 0);
   const mortgageLabel = doc.rankLabel || (hasMortgage ? '근저당권 1건' : '');
@@ -44,9 +56,9 @@ function summarizeRights(doc: RegistryDocumentItem | null): { text: string; tone
     };
   }
   if (hasMortgage) {
-    return { text: `${mortgageLabel} · 압류 없음`, tone: 'neutral' };
+    return { text: `${mortgageLabel}`, tone: 'neutral' };
   }
-  return { text: '근저당 없음 · 갑구/을구 포함', tone: 'clean' };
+  return { text: '요약에 표시된 근저당 정보 없음', tone: 'neutral' };
 }
 
 export default function PropertyDetailModal({
@@ -58,15 +70,24 @@ export default function PropertyDetailModal({
   watchBusy,
   onOpenPdfNewWindow,
   onToggleWatch,
+  onSummaryOpened,
   onClose,
 }: PropertyDetailModalProps) {
   const [copied, setCopied] = useState(false);
+  const [summary, setSummary] = useState<{ propertyId: string; docId: string; data: ViewedSummary } | null>(null);
+  const [openingSummary, setOpeningSummary] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<{ propertyId: string; message: string } | null>(null);
 
   useBodyScrollLock(open);
 
   useEffect(() => {
-    if (!open) return;
     setCopied(false);
+    setSummary(null);
+    setSummaryError(null);
+  }, [open, property?.id]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -92,6 +113,32 @@ export default function PropertyDetailModal({
   }
 
   const latestPdfHref = getDirectPdfHref(latestDoc);
+
+  function canOpenSummary(doc: RegistryDocumentItem) {
+    return doc.source === 'supabase' && !doc.uploadedByMe;
+  }
+
+  async function openSharedSummary(doc: RegistryDocumentItem) {
+    if (openingSummary) return;
+    setOpeningSummary(doc.id);
+    setSummaryError(null);
+    try {
+      const response = await fetch('/api/documents/' + encodeURIComponent(doc.id) + '/summary', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store',
+      });
+      const data = await response.json();
+      if (!response.ok || data.outcome !== 'ok') {
+        setSummaryError({ propertyId: doc.propertyId, message: data.message || '등기 요약을 열지 못했어요.' });
+        return;
+      }
+      setSummary({ propertyId: doc.propertyId, docId: doc.id, data });
+      onSummaryOpened?.();
+    } catch {
+      setSummaryError({ propertyId: doc.propertyId, message: '네트워크 문제로 등기 요약을 열지 못했어요.' });
+    } finally {
+      setOpeningSummary(null);
+    }
+  }
 
   async function handleCopyUniqueNo() {
     if (!property?.registryUniqueNo) return;
@@ -190,7 +237,7 @@ export default function PropertyDetailModal({
           {sortedDocs.length > 0 && (
             <section className={`pm-history ${sortedDocs.length === 1 ? 'is-single' : ''}`}>
               <div className="pm-history-head">
-                <h3>공유된 등본 이력 ({sortedDocs.length}건)</h3>
+                <h3>등기 자료 이력 ({sortedDocs.length}건)</h3>
                 <span>발급일시 최신순</span>
               </div>
               <ul className="pm-history-list">
@@ -216,19 +263,32 @@ export default function PropertyDetailModal({
                         >
                           {busy ? '여는 중...' : 'PDF 보기 ↗'}
                         </a>
-                      ) : (
-                        <button
-                          type="button"
-                          className="pm-history-link"
-                          disabled
-                        >
-                          PDF 없음
+                      ) : canOpenSummary(doc) ? (
+                        <button type="button" className="pm-history-link" disabled={Boolean(openingSummary)}
+                          onClick={() => void openSharedSummary(doc)}>
+                          {openingSummary === doc.id ? '여는 중...' : '요약 열람'}
                         </button>
-                      )}
+                      ) : <span className="pm-history-link">원본 없음</span>}
                     </li>
                   );
                 })}
               </ul>
+            </section>
+          )}
+
+          {summaryError?.propertyId === property.id && <p role="alert">{summaryError.message}</p>}
+          {summary?.propertyId === property.id && (
+            <section className="pm-history" aria-live="polite" aria-label="열람한 등기 요약">
+              <div className="pm-history-head">
+                <h3>열람한 등기 요약</h3>
+                <span>{summary.data.issuedAt ? formatKstDateTime(summary.data.issuedAt) : '발급일 미확인'}</span>
+              </div>
+              <dl className="pm-kv-list">
+                <div className="pm-kv-row"><dt>소유권 원인</dt><dd>{summary.data.ownershipCause || '요약에 표시되지 않음'}</dd></div>
+                <div className="pm-kv-row"><dt>근저당</dt><dd>{summary.data.rankLabel || '요약에 표시되지 않음'}</dd></div>
+                <div className="pm-kv-row"><dt>채권최고액</dt><dd>{summary.data.mortgageAmount == null ? '요약에 표시되지 않음' : summary.data.mortgageAmount.toLocaleString('ko-KR') + '원'}</dd></div>
+              </dl>
+              <p>{summary.data.pointsCharged ? summary.data.pointsCharged + 'P 차감 · ' : ''}오늘 무료 열람 {Math.min(summary.data.dailyViewsUsed, summary.data.dailyFreeViews)}/{summary.data.dailyFreeViews}건</p>
             </section>
           )}
 
@@ -240,7 +300,7 @@ export default function PropertyDetailModal({
               <line x1="12" y1="8" x2="12.01" y2="8" />
             </svg>
             <p>
-              갑구·을구의 상세 권리관계는 PDF 원문에서 직접 확인하세요. 공유 등본은 발급일시 기준 참고 자료이며, 계약·대출 실행 등 법적 효력이 필요한 경우 인터넷등기소에서 최신 증명서를 발급해 확인하세요.
+              등기 요약 열람은 하루 10건까지 무료이고, 이후 새 요약은 건당 10P예요. 공유 요약은 발급일시 기준 참고 자료이며 원본 PDF는 업로더에게만 제공돼요. 계약·대출에 사용하거나 상세 권리관계를 확인할 때는 인터넷등기소에서 최신 증명서를 발급해 확인하세요.
             </p>
           </div>
         </div>
@@ -283,14 +343,13 @@ export default function PropertyDetailModal({
                 <line x1="10" y1="14" x2="21" y2="3" />
               </svg>
             </a>
-          ) : (
-            <button
-              type="button"
-              className="pm-pdf-cta"
-              disabled
-            >
-              <span>등기부등본 PDF 없음</span>
+          ) : latestDoc && canOpenSummary(latestDoc) ? (
+            <button type="button" className="pm-pdf-cta" disabled={Boolean(openingSummary)}
+              onClick={() => void openSharedSummary(latestDoc)}>
+              {openingSummary === latestDoc.id ? '여는 중...' : '등기 요약 열람'}
             </button>
+          ) : (
+            <button type="button" className="pm-pdf-cta" disabled>열람할 등기 자료 없음</button>
           )}
         </footer>
       </div>

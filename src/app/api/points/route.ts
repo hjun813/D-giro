@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { POINTS_CONFIG } from '@/lib/points-config';
+import { getKstDayBounds } from '@/lib/points-config';
 import { getSupabaseConfig } from '@/lib/supabase/config';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
 
@@ -18,28 +18,28 @@ export async function GET() {
     return NextResponse.json({ configured: true, balance: 0, ledger: [] }, { headers: { 'Cache-Control': 'no-store' } });
   }
 
-  const { data, error } = await supabase
-    .from('point_ledger')
-    .select('id, delta, reason, ref_id, note, created_at')
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .limit(100);
-
-  if (error) {
-    // 0003 마이그레이션 미적용 시 기본 웰컴 포인트만 반환
+  const { startIso, endIso } = getKstDayBounds();
+  const [{ data, error }, { data: rawBalance, error: balanceError }, { count: dailyViewsUsed, error: countError }] = await Promise.all([
+    supabase.from('point_ledger')
+      .select('id, delta, reason, ref_id, note, created_at')
+      .eq('user_id', user.id).order('created_at', { ascending: false }).limit(100),
+    supabase.rpc('registry_member_balance'),
+    supabase.from('point_ledger').select('id', { count: 'exact', head: true }).eq('user_id', user.id)
+      .eq('reason', 'document_view').gte('created_at', startIso).lt('created_at', endIso),
+  ]);
+  const balance = Number(rawBalance);
+  if (error || balanceError || countError || rawBalance === null || !Number.isSafeInteger(balance)) {
     return NextResponse.json(
-      { configured: true, balance: POINTS_CONFIG.welcomeBonus, ledger: [], migrationPending: true },
-      { headers: { 'Cache-Control': 'no-store' } },
+      { configured: true, migrationPending: true, message: '포인트 잔액을 불러오지 못했습니다.' },
+      { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
-
   const rows = data || [];
-  const balance = POINTS_CONFIG.welcomeBonus + rows.reduce((sum, row) => sum + (Number(row.delta) || 0), 0);
-
   return NextResponse.json(
     {
       configured: true,
       balance,
+      dailyViewsUsed: dailyViewsUsed || 0,
       ledger: rows.map((row) => ({
         id: row.id,
         delta: row.delta,

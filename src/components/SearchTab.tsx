@@ -35,7 +35,7 @@ function formatIssuedRelative(iso: string | null | undefined): string {
 }
 
 function cleanDisplayAddress(address: string, buildingName: string): string {
-  if (!address) return '상세 주소는 PDF 원문에서 확인';
+  if (!address) return '상세 주소 정보 없음';
   const baseName = buildingName.split(' ')[0]?.trim();
   if (baseName && baseName.length >= 2 && address.includes(baseName)) {
     return address.replace(baseName, '').replace(/\s+/g, ' ').trim();
@@ -44,7 +44,8 @@ function cleanDisplayAddress(address: string, buildingName: string): string {
 }
 
 function summarizeRights(doc: RegistryDocumentItem | null): { text: string; tone: 'danger' | 'neutral' | 'clean' } {
-  if (!doc) return { text: '공유된 PDF 없음', tone: 'neutral' };
+  if (!doc) return { text: '공유된 등기 요약 없음', tone: 'neutral' };
+  if (doc.source === 'supabase' && !doc.uploadedByMe) return { text: '요약 열람 후 권리 정보 확인', tone: 'neutral' };
   const hasRisk = doc.riskFlags && doc.riskFlags.length > 0;
   const hasMortgage = Boolean(doc.mortgageAmount && doc.mortgageAmount > 0);
   const mortgageLabel = doc.rankLabel || (hasMortgage ? '근저당 1건' : '');
@@ -57,9 +58,9 @@ function summarizeRights(doc: RegistryDocumentItem | null): { text: string; tone
     };
   }
   if (hasMortgage) {
-    return { text: `${mortgageLabel} · 압류 없음`, tone: 'neutral' };
+    return { text: `${mortgageLabel}`, tone: 'neutral' };
   }
-  return { text: '근저당 없음 · 갑구/을구 포함', tone: 'clean' };
+  return { text: '요약에 표시된 근저당 정보 없음', tone: 'neutral' };
 }
 
 export default function SearchTab({

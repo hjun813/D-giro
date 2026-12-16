@@ -13,23 +13,23 @@ interface TutorialModalProps {
 
 const STEPS = [
   {
-    badge: 'STEP 1 · 등기 검색 & PDF 열람',
-    title: '이미 공유된 등기부등본 PDF를 바로 확인하세요',
-    desc: '주소, 건물명 또는 부동산 고유번호로 검색해 상세 보기에서 등기부등본 원문 PDF를 새 창으로 확인할 수 있어요.',
+    badge: 'STEP 1 · 등기 검색과 요약 열람',
+    title: '이미 공유된 등기 요약을 확인하세요',
+    desc: '주소, 건물명 또는 부동산 고유번호로 검색해서 회원이 공유한 등기 요약을 볼 수 있어요.',
     bullets: [
-      `하루 ${POINTS_CONFIG.dailyFreeViews}회까지 무료로 PDF 원문을 열람할 수 있어요.`,
+      `하루 ${POINTS_CONFIG.dailyFreeViews}회까지 공유 등기 요약을 무료로 볼 수 있어요.`,
       `${POINTS_CONFIG.dailyFreeViews + 1}회째부터는 건당 ${POINTS_CONFIG.viewCost}${POINTS_CONFIG.unit}가 차감되며, 이미 본 문서는 다시 봐도 무료예요.`,
-      '소유권·근저당 등 정확한 권리관계는 항상 PDF 원문으로 직접 확인하세요.',
+      '원문은 업로더만 열 수 있어요. 최신 권리관계는 인터넷등기소의 공식 등기부로 확인하세요.',
     ],
     ctaLabel: '등기 검색해 보기',
     ctaTab: 'search' as const,
   },
   {
     badge: 'STEP 2 · 등기 공유 (+P)',
-    title: '등기 PDF를 공유하면 포인트가 쌓여요',
-    desc: '보유 중인 인터넷등기소 전자발급 PDF를 1건부터 200건까지 한 번에 드래그&드롭으로 올릴 수 있어요.',
+    title: '최신 등기 요약을 공유하면 포인트가 쌓여요',
+    desc: '공유 권한과 개인정보를 확인한 PDF를 여러 건 올려 요약을 공유할 수 있어요.',
     bullets: [
-      `해당 물건의 최신 등기 PDF를 공유하면 건당 +${POINTS_CONFIG.uploadReward}${POINTS_CONFIG.unit}가 적립돼요.`,
+      `해당 물건의 최신 등기 요약을 공유하면 건당 +${POINTS_CONFIG.uploadReward}${POINTS_CONFIG.unit}가 적립돼요.`,
       '고유번호·주소·발급일시가 자동 인식되며, 중복 파일이나 구버전은 포인트가 중복 지급되지 않아요.',
       '주민등록번호 13자리가 노출된 PDF는 개인정보 보호를 위해 자동으로 차단돼요.',
     ],
@@ -42,8 +42,8 @@ const STEPS = [
     desc: '관리자가 확인한 결과를 기준으로 알려드려요. 자동 조회는 준비 중이며 조회 조건에 따라 일부 사건은 보이지 않을 수 있어요.',
     bullets: [
       `관심 물건 ${POINTS_CONFIG.freeWatchlistCount}건은 무료로 변동 알림을 받을 수 있어요.`,
-      `추가 등록 물건은 건당 월 ${POINTS_CONFIG.monitorCost}${POINTS_CONFIG.unit}로 고유번호 일괄 등록과 메모 관리를 지원해요.`,
-      '새로운 등기신청 접수나 등기 완료가 감지되면 알림과 PDF 갱신 안내를 보내드려요.',
+      `추가 물건은 ${POINTS_CONFIG.monitorCost}${POINTS_CONFIG.unit}로 30일간 알림을 받아요. 만료돼도 관심 목록은 남고 포인트로 연장할 수 있어요.`,
+      '관리자가 확인한 신청 접수나 처리 완료는 앱 알림으로 알려드려요. 자동 조회는 준비 중이에요.',
     ],
     ctaLabel: '내 관리 물건 보기',
     ctaTab: 'watchlist' as const,
@@ -133,7 +133,7 @@ export default function TutorialModal({
                 <strong className="text-primary-accent">+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}</strong>
               </div>
               <div className="policy-tile">
-                <span>PDF 열람</span>
+                <span>등기 요약 열람</span>
                 <strong>일 {POINTS_CONFIG.dailyFreeViews}회 무료 · 이후 -{POINTS_CONFIG.viewCost}{POINTS_CONFIG.unit}</strong>
               </div>
               <div className="policy-tile">

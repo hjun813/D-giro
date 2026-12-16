@@ -1,7 +1,19 @@
 import { NextResponse } from 'next/server';
 import { createSupabaseServerClient } from '@/lib/supabase/server';
+import { encodeInboxCursor, parseInboxCursor, type RegistryInboxEventType } from '@/lib/monitor/inbox';
 
-export async function GET() {
+const PAGE_SIZE = 100;
+type InboxRow = {
+  id: string; property_id: string; kind: string; read: boolean; created_at: string;
+  event_type: RegistryInboxEventType; purpose_code: string | null; observed_at: string | null;
+};
+
+export async function GET(request: Request) {
+  const cursorParam = new URL(request.url).searchParams.get('before');
+  const cursor = cursorParam === null ? null : parseInboxCursor(cursorParam);
+  if (cursorParam !== null && !cursor) {
+    return NextResponse.json({ message: '알림 목록 위치가 올바르지 않습니다.' }, { status: 400 });
+  }
   const supabase = await createSupabaseServerClient();
   if (!supabase) {
     return NextResponse.json(
@@ -21,26 +33,27 @@ export async function GET() {
   }
 
   const [{ data: notifRows, error: notificationError }, { data: stateRows, error: stateError }] = await Promise.all([
-    supabase
-      .from('notifications')
-      .select('id, property_id, event_id, kind, read, created_at')
-      .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
-      .limit(100),
-    supabase.rpc('monitor_my_watch_status'),
+    supabase.rpc('registry_member_inbox', {
+      p_before_at: cursor?.createdAt ?? null, p_before_id: cursor?.id ?? null, p_limit: PAGE_SIZE + 1,
+    }),
+    cursor ? Promise.resolve({ data: [], error: null }) : supabase.rpc('monitor_my_watch_status'),
   ]);
-  if (notificationError || stateError) {
+  if (notificationError || stateError || !Array.isArray(notifRows)) {
     return NextResponse.json({ message: '변동 확인 내역을 불러오지 못했습니다.' }, { status: 503 });
   }
 
-  const notifications = (notifRows || []).map((row: any) => ({
+  const notifications = (notifRows as InboxRow[]).slice(0, PAGE_SIZE).map(row => ({
     id: row.id,
     propertyId: row.property_id,
-    eventId: row.event_id,
     kind: row.kind === 'completed' ? 'completed' : 'received',
+    eventType: row.event_type,
+    purposeCode: row.purpose_code,
+    observedAt: row.observed_at,
     read: Boolean(row.read),
     createdAt: row.created_at,
   }));
+  const last = notifications.at(-1);
+  const nextCursor = (notifRows?.length ?? 0) > PAGE_SIZE && last ? encodeInboxCursor(last) : null;
 
   const monitorStates = (stateRows || []).map((row: any) => ({
     targetId: row.target_id,
@@ -53,7 +66,7 @@ export async function GET() {
   }));
 
   return NextResponse.json(
-    { configured: true, userId: user.id, notifications, monitorStates },
+    { configured: true, userId: user.id, notifications, monitorStates, nextCursor },
     { headers: { 'Cache-Control': 'no-store' } },
   );
 }

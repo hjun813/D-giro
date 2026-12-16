@@ -480,3 +480,175 @@ test('IROS Fixture가 기존 PostgreSQL 기준선, 사건 감지, 알림 대기�
     [{ hold_reason: 'session_expired' }]);
   assert.deepEqual(await claim(), []);
 });
+test('18:30 KST 하루 한 번 동일 조회 조건 1건을 수집하고 두 구독자에게만 알림을 한 번씩 저장한다', async context => {
+  const db = await database(context);
+  // Keep PostgreSQL's schedule comparisons and the worker's injected time aligned.
+  // This clock is session-local to the in-memory test database, not a migration change.
+  await db.exec(`
+    create function public.registry_test_clock() returns timestamptz
+      language sql stable set search_path = ''
+      as $$ select current_setting('registry_test.time')::timestamptz $$;
+  `);
+  for (const signature of [
+    'public.registry_collection_claim(timestamptz,timestamptz,integer)',
+    'public.registry_collection_finish(uuid,text,timestamptz,jsonb)',
+    'public.registry_collection_deliver(integer)',
+  ]) {
+    const { rows: [row] } = await db.query<{ definition: string }>(
+      "select pg_get_functiondef($1::regprocedure) as definition", [signature]);
+    assert.match(row.definition, /clock_timestamp\(\)/);
+    await db.exec(row.definition.replaceAll('clock_timestamp()', 'public.registry_test_clock()'));
+  }
+
+  await seed(db, [alice, bob]);
+  await db.query('insert into auth.users (id) values ($1)', [chris]);
+  const rpc = databaseRpc(db);
+  const options = { slots: collectionSlots(), spreadSeconds: 0, limit: 10, timeoutMs: 1000 };
+  let applications: RegistryApplicationItem[] = [];
+  let checkedAt = '';
+  let complete = true;
+  const calls: { propertyUid: string; conditionKey: string | undefined }[] = [];
+  const provider: RegistryMonitorProvider = {
+    name: 'mock', isMock: true,
+    async checkApplications(request) {
+      calls.push({ propertyUid: request.propertyUid, conditionKey: request.conditionKey });
+      return { ...envelope(applications, checkedAt), status: 'ok', complete };
+    },
+  };
+  async function tick(time: string) {
+    const now = new Date(time);
+    checkedAt = now.toISOString();
+    await db.query("select set_config('registry_test.time', $1, false)", [checkedAt]);
+    return runCollectionTick(rpc, provider, options, now);
+  }
+  const counts = async () => (await db.query(
+    'select user_id, count(*)::int as count from public.notifications where registry_mock group by user_id order by user_id',
+  )).rows;
+
+  assert.equal((await tick('2030-06-03T18:29:00+09:00')).slotAt, null);
+  assert.equal(calls.length, 0);
+  const baseline = await tick('2030-06-03T18:30:00+09:00');
+  assert.deepEqual(baseline.results, { ok: 1 });
+  assert.equal(baseline.delivery.sent, 0);
+  assert.deepEqual(await counts(), []);
+  assert.deepEqual((await tick('2030-06-03T18:31:00+09:00')).results, {});
+  assert.equal(calls.length, 1);
+
+  applications = [item('9')];
+  assert.equal((await tick('2030-06-04T18:29:00+09:00')).slotAt, null);
+  const changed = await tick('2030-06-04T18:30:00+09:00');
+  assert.equal(changed.slotAt, '2030-06-04T09:30:00.000Z');
+  assert.deepEqual(changed.results, { ok: 1 });
+  assert.deepEqual(changed.delivery, { sent: 2, cancelled: 0, failed: 0 });
+  assert.deepEqual((await tick('2030-06-04T18:31:00+09:00')).results, {});
+  assert.equal(calls.length, 2);
+
+  const unchanged = await tick('2030-06-05T18:30:00+09:00');
+  assert.deepEqual(unchanged.results, { ok: 1 });
+  assert.equal(unchanged.delivery.sent, 0);
+  complete = false;
+  applications = [];
+  const failed = await tick('2030-06-06T18:30:00+09:00');
+  assert.deepEqual(failed.results, { partial_response: 1 });
+  assert.equal(failed.delivery.sent, 0);
+  const { rows: [state] } = await db.query<{ last_success_at: Date; last_result: string }>(
+    'select last_success_at, last_result from public.registry_collection_targets');
+  assert.equal(state.last_success_at.toISOString(), '2030-06-05T09:30:00.000Z');
+  assert.equal(state.last_result, 'partial_response');
+  assert.deepEqual(calls, Array.from({ length: 4 }, () => ({ propertyUid, conditionKey: 'default' })));
+  assert.deepEqual(await counts(), [alice, bob].map(user_id => ({ user_id, count: 1 })));
+  assert.deepEqual((await db.query(
+    'select registry_event_type from public.change_events',
+  )).rows, [{ registry_event_type: 'NEW_CASE' }]);
+  context.diagnostic('KST four weekdays: 0 early / 1 per scheduled day / 0 same-slot repeats; 1 change / 2 inbox rows / 0 outsider alerts');
+});
+
+
+test('공개 문서의 필드로 만든 사건 1건은 알림을 만들고 새 상태·불완전 응답을 구분한다', async context => {
+  const db = await database(context);
+  await seed(db, [alice, bob]);
+  const { empty } = await readIrosFixtures();
+  const { rpc, claim } = rounds(db);
+
+  // Fixture-only contract: documented row keys do not verify the IROS envelope,
+  // field formats or date/office mappings. Never enable it in the live provider.
+  const tag = 'DOCUMENTED_FIELDS_FIXTURE_ONLY';
+  const oneCase = (code: string) => ({
+    result: tag,
+    applCsprCsList: [{
+      recev_regt_name: '모의 등기소',
+      a101recev_date: '20261201',
+      a101recev_no: '00042',
+      e033rgs_sel_name: '근저당권 설정',
+      a101handl_stat_cd: code,
+    }],
+    paginationInfo: { currentPageNo: 1, recordCountPerPage: 10, totalRecordCount: 1, totalPageCount: 1 },
+  });
+
+  const statuses = new Map<string, RegistryApplicationItem['status']>([
+    ['15501', 'correction'],
+    ['15502', 'dismissed'],
+    ['15503', 'completed'],
+  ]);
+  const documentedFixtureContract: IrosCaseContract = {
+    acceptsSuccess: ({ result }) => result === tag,
+    mapCase(input) {
+      if (input === null || typeof input !== 'object' || Array.isArray(input)) return null;
+      const row = input as Record<string, unknown>;
+      const { recev_regt_name: office, a101recev_date: date, a101recev_no: number,
+        e033rgs_sel_name: purpose, a101handl_stat_cd: code } = row;
+      const status = typeof code === 'string' ? statuses.get(code) : undefined;
+      if (typeof office !== 'string' || typeof number !== 'string' || typeof purpose !== 'string' ||
+          typeof date !== 'string' || !/^\d{8}$/.test(date) || !status) return null;
+      return { registryOffice: office, receiptDate: `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}`,
+        receiptNo: number, purpose, status };
+    },
+  };
+  const input = { propertyUid, ownerName: '가상 소유자' };
+  const withoutContract = fixtureTransport([json(oneCase('15501'))]);
+  const closed = await new IrosRegistryCollector(withoutContract.transport).checkApplications(input);
+  assert.equal(closed.errorCode, 'schema_changed');
+  assert.equal(closed.complete, false);
+
+  async function persist(body: unknown) {
+    const { transport, requestedPages } = fixtureTransport([json(body)]);
+    const [job] = await claim();
+    const outcome = await processCollectionClaim(
+      rpc, new IrosRegistryCollector(transport, documentedFixtureContract), job, 1000, { ownerName: input.ownerName });
+    assert.deepEqual(requestedPages, [1]);
+    return outcome;
+  }
+  async function deliver() {
+    return rpc<{ sent: number; cancelled: number; failed: number }[]>('registry_collection_deliver', { p_limit: 10 });
+  }
+  const cases = () => db.query('select receipt_no, status, purpose from public.registry_collected_cases');
+  const events = async () => (await db.query('select registry_event_type from public.change_events order by registry_event_type')).rows;
+  const inbox = async () => (await db.query(
+    'select user_id, count(*)::int as count from public.notifications where registry_mock group by user_id order by user_id',
+  )).rows;
+
+  assert.equal(await persist(empty), 'ok');
+  assert.deepEqual(await events(), []);
+  assert.equal(await persist(oneCase('15501')), 'ok');
+  assert.deepEqual((await cases()).rows, [{ receipt_no: '42', status: 'correction', purpose: '근저당권 설정' }]);
+  assert.deepEqual(await events(), [{ registry_event_type: 'NEW_CASE' }]);
+  assert.deepEqual(await deliver(), [{ sent: 2, cancelled: 0, failed: 0 }]);
+  assert.deepEqual(await inbox(), [alice, bob].map(user_id => ({ user_id, count: 1 })));
+
+  assert.equal(await persist(oneCase('15501')), 'ok');
+  assert.deepEqual(await deliver(), [{ sent: 0, cancelled: 0, failed: 0 }]);
+  const lastAccepted = (await db.query('select last_success_at from public.registry_collection_targets')).rows;
+  assert.equal(await persist(oneCase('99999')), 'parse_error');
+  const incomplete = oneCase('15503');
+  incomplete.paginationInfo.totalRecordCount = 2;
+  assert.equal(await persist(incomplete), 'partial_response');
+  assert.deepEqual((await db.query('select last_success_at from public.registry_collection_targets')).rows, lastAccepted);
+  assert.deepEqual(await deliver(), [{ sent: 0, cancelled: 0, failed: 0 }]);
+
+  assert.equal(await persist(oneCase('15503')), 'ok');
+  assert.deepEqual((await cases()).rows, [{ receipt_no: '42', status: 'completed', purpose: '근저당권 설정' }]);
+  assert.deepEqual(await events(), [{ registry_event_type: 'NEW_CASE' }, { registry_event_type: 'STATUS_CHANGED' }]);
+  assert.deepEqual(await deliver(), [{ sent: 2, cancelled: 0, failed: 0 }]);
+  assert.deepEqual(await inbox(), [alice, bob].map(user_id => ({ user_id, count: 2 })));
+  context.diagnostic('One fake case: 1 new event, 1 status change, 2 recipients; no repeat or malformed-response notifications');
+});

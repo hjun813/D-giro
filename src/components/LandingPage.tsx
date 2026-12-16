@@ -63,7 +63,7 @@ export default function LandingPage({
                 떼지 마세요
               </h1>
               <p className="landing-lead">
-                이미 공유된 등기부등본 PDF를 바로 확인하고,
+                이미 공유된 등기 요약을 확인하고,
                 <br />
                 관심 부동산의 신청사건을 앱에서 확인하세요.
               </p>
@@ -110,7 +110,7 @@ export default function LandingPage({
                   </div>
                   <div>
                     <small>열람 상태</small>
-                    <b className="text-primary-accent">PDF 원문 바로 보기</b>
+                    <b className="text-primary-accent">등기 요약 바로 보기</b>
                   </div>
                 </div>
               </div>
@@ -124,7 +124,7 @@ export default function LandingPage({
               </div>
 
               <div className="preview-card preview-card-points">
-                <span>등기 PDF 10건 대량 공유 완료</span>
+                <span>등기 요약 10건 공유 예시</span>
                 <strong className="text-primary-accent">+{(POINTS_CONFIG.uploadReward * 10).toLocaleString('ko-KR')}{POINTS_CONFIG.unit}</strong>
               </div>
             </div>
@@ -152,7 +152,7 @@ export default function LandingPage({
                   200건 담보 관리, 한 번에 끝내세요
                 </h3>
                 <p>
-                  보유한 등기 PDF를 수십~수백 건 한 번에 드래그해서 공유하면 포인트가 쌓입니다.
+                  공유 권한이 있는 등기 PDF를 여러 건 올리고 개인정보를 제외한 요약을 공유하면 포인트가 쌓입니다.
                   담보 물건 고유번호를 일괄 등록해 두고 변동이 생긴 물건만 바로 확인하세요.
                 </p>
                 <ul className="persona-list">
@@ -175,8 +175,8 @@ export default function LandingPage({
                 </p>
                 <ul className="persona-list">
                   <li>관심 부동산 {POINTS_CONFIG.freeWatchlistCount}건 변동 알림 영구 무료</li>
-                  <li>하루 {POINTS_CONFIG.dailyFreeViews}회 공유 등기 PDF 원문 무료 열람</li>
-                  <li>가압류·신탁·임차권등기 등 주의 키워드 즉시 표시</li>
+                  <li>하루 {POINTS_CONFIG.dailyFreeViews}회 공유 등기 요약 무료 열람</li>
+                  <li>신청과 완료를 구분해 표시</li>
                 </ul>
               </article>
             </div>
@@ -195,12 +195,12 @@ export default function LandingPage({
               <div className="step-card">
                 <span className="step-num">01</span>
                 <h3>주소나 고유번호로 검색</h3>
-                <p>이미 공유된 등기부등본을 찾고, 새 창에서 PDF 원문을 오차 없이 직접 확인하세요.</p>
+                <p>회원이 공유한 등기 요약을 확인하세요. 원문 PDF는 올린 사람만 열람할 수 있어요.</p>
               </div>
               <div className="step-card">
                 <span className="step-num">02</span>
-                <h3>등기 PDF 공유하고 포인트 적립</h3>
-                <p>보유 중인 전자발급 PDF를 올리면 고유번호와 발급일을 자동 인식하고 포인트를 드려요.</p>
+                <h3>등기 요약 공유하고 포인트 적립</h3>
+                <p>공유 권한이 있는 최신 등기를 올리고 요약을 공유하면 포인트를 얻고, 추가 열람과 알림 연장에 쓸 수 있어요.</p>
               </div>
               <div className="step-card">
                 <span className="step-num">03</span>
@@ -214,7 +214,7 @@ export default function LandingPage({
               <div>
                 <strong>개인정보 보호를 최우선으로 설계했습니다</strong>
                 <p>
-                  주민등록번호 13자리가 노출된 PDF는 업로드 단계에서 자동으로 차단되며, 공유 PDF는 비공개 스토리지에서 서명된 임시 링크로만 안전하게 열람됩니다.
+                  주민등록번호가 노출된 PDF는 등록할 수 없어요. 다른 회원에게는 PDF 원문이나 소유자명이 아닌 선택된 요약 정보만 보여줘요.
                 </p>
               </div>
             </div>
