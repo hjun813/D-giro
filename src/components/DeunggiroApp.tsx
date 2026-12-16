@@ -52,6 +52,38 @@ function toInboxAlerts(notifications: SavedAlert[], catalog: RegistryProperty[])
   });
 }
 
+function decodeRegistryCatalog(data: { properties?: any[]; documents: any[] }) {
+  const properties: RegistryProperty[] = (data.properties || []).map((p: any) => ({
+    id: p.id,
+    registryUniqueNo: p.registry_unique_no || p.id.replace(/^iros:/, ''),
+    address: p.address || '',
+    buildingName: p.building_name || p.location_name || '등록 부동산',
+    unitName: p.unit_name || '',
+    propertyType: p.property_type || '집합건물',
+    areaText: p.area_text || '',
+    structure: p.structure || '',
+  }));
+
+  const documents: RegistryDocumentItem[] = data.documents.map((d: any) => ({
+    id: d.id,
+    propertyId: d.property_id,
+    issuedAt: d.issued_at || d.created_at,
+    createdAt: d.created_at,
+    ownerMasked: d.owner_masked || '미확인',
+    ownershipCause: d.ownership_cause || '',
+    mortgageAmount: d.mortgage_amount ?? null,
+    creditor: d.creditor || '',
+    rankLabel: d.rank_label || '',
+    riskFlags: [],
+    pdfUrl: d.has_pdf ? `/api/documents/${d.id}/file` : null,
+    originalFilename: `${d.property_id}.pdf`,
+    source: 'supabase',
+    uploadedByMe: Boolean(d.uploaded_by_me),
+  }));
+
+  return { properties, documents };
+}
+
 interface UserInfo {
   id: string;
   email: string;
@@ -78,6 +110,8 @@ export default function DeunggiroApp({
   const [documents, setDocuments] = useState<RegistryDocumentItem[]>([]);
   const [watchlist, setWatchlist] = useState<WatchItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [catalogSearching, setCatalogSearching] = useState(false);
+  const catalogSearchSeq = useRef(0);
   const [watchBusy, setWatchBusy] = useState(false);
   const [checkingMonitoring, setCheckingMonitoring] = useState(false);
   const [testActionBusy, setTestActionBusy] = useState(false);
@@ -241,6 +275,10 @@ export default function DeunggiroApp({
       const nextAccount = sessionData?.user?.id || null;
       if (inboxAccount.current !== nextAccount) {
         inboxAccount.current = nextAccount;
+        catalogSearchSeq.current++;
+        setCatalogSearching(false);
+        setProperties([]);
+        setDocuments([]);
         inboxVersion.current++;
         loadedOlderAlerts.current = false;
         setInboxCursor(null);
@@ -258,33 +296,7 @@ export default function DeunggiroApp({
 
       let catalog: RegistryProperty[] = [];
       if (docsData?.configured && Array.isArray(docsData.documents)) {
-        const dbProps: RegistryProperty[] = (docsData.properties || []).map((p: any) => ({
-          id: p.id,
-          registryUniqueNo: p.registry_unique_no || p.id.replace(/^iros:/, ''),
-          address: p.address || '',
-          buildingName: p.building_name || p.location_name || '등록 부동산',
-          unitName: p.unit_name || '',
-          propertyType: p.property_type || '집합건물',
-          areaText: p.area_text || '',
-          structure: p.structure || '',
-        }));
-
-        const dbDocs: RegistryDocumentItem[] = docsData.documents.map((d: any) => ({
-          id: d.id,
-          propertyId: d.property_id,
-          issuedAt: d.issued_at || d.created_at,
-          createdAt: d.created_at,
-          ownerMasked: d.owner_masked || '미확인',
-          ownershipCause: d.ownership_cause || '',
-          mortgageAmount: d.mortgage_amount ?? null,
-          creditor: d.creditor || '',
-          rankLabel: d.rank_label || '',
-          riskFlags: [],
-          pdfUrl: d.has_pdf ? `/api/documents/${d.id}/file` : null,
-          originalFilename: `${d.property_id}.pdf`,
-          source: 'supabase',
-          uploadedByMe: Boolean(d.uploaded_by_me),
-        }));
+        const { properties: dbProps, documents: dbDocs } = decodeRegistryCatalog(docsData);
 
         // properties 테이블에 행이 누락된 공유 문서(RLS 미적용 등)가 있어도 화면에 표시되도록 보정
         const propMap = new Map<string, RegistryProperty>();
@@ -752,14 +764,70 @@ export default function DeunggiroApp({
     }
   }
 
-  function handleOpenAlertProperty(propertyId: string) {
+  async function loadCatalogSearch(query: string, account: string) {
+    const response = await fetch('/api/documents/search?' + new URLSearchParams({ q: query }), {
+      cache: 'no-store', signal: AbortSignal.timeout(12000),
+    });
+    const data = await response.json();
+    if (inboxAccount.current !== account) return null;
+    if (!response.ok || !Array.isArray(data?.properties) || !Array.isArray(data?.documents)) {
+      throw new Error(data?.message || '공유 등기 목록을 검색하지 못했어요.');
+    }
+    return decodeRegistryCatalog(data);
+  }
+
+  function mergeCatalog(data: ReturnType<typeof decodeRegistryCatalog>) {
+    setProperties(previous => {
+      const merged = new Map(previous.map(property => [property.id, property]));
+      for (const item of data.properties) merged.set(item.id, item);
+      return [...merged.values()];
+    });
+    setDocuments(previous => {
+      const merged = new Map(previous.map(document => [document.id, document]));
+      for (const item of data.documents) if (!merged.has(item.id)) merged.set(item.id, item);
+      return [...merged.values()];
+    });
+  }
+
+  async function handleCatalogSearch(query: string) {
+    if (!supabaseConfigured || !user || query.trim().length < 2) return;
+    const seq = ++catalogSearchSeq.current;
+    setCatalogSearching(true);
+    try {
+      const found = await loadCatalogSearch(query, user.id);
+      if (seq === catalogSearchSeq.current && found) mergeCatalog(found);
+    } catch (error) {
+      if (seq === catalogSearchSeq.current && inboxAccount.current === user.id) {
+        showToast(error instanceof Error ? error.message : '공유 등기를 검색하지 못했어요.');
+      }
+    } finally {
+      if (seq === catalogSearchSeq.current) setCatalogSearching(false);
+    }
+  }
+
+  async function handleOpenAlertProperty(propertyId: string) {
     const uid = normalizePropertyUid(propertyId) || propertyId;
     const property = properties.find(p => p.id === propertyId || normalizePropertyUid(p.registryUniqueNo) === uid);
-    if (property) setSelectedPropertyId(property.id);
-    else {
-      setFocusWatchUid(uid);
-      setTab('watchlist');
+    if (property) {
+      setSelectedPropertyId(property.id);
+      return;
     }
+    if (supabaseConfigured && user) {
+      try {
+        const found = await loadCatalogSearch(uid, user.id);
+        if (inboxAccount.current !== user.id) return;
+        const match = found?.properties.find(p => p.id === propertyId || normalizePropertyUid(p.registryUniqueNo) === uid);
+        if (found && match) {
+          mergeCatalog(found);
+          setSelectedPropertyId(match.id);
+          return;
+        }
+      } catch {
+        if (inboxAccount.current !== user.id) return;
+      }
+    }
+    setFocusWatchUid(uid);
+    setTab('watchlist');
   }
 
   async function handleMarkAllAlertsRead() {
@@ -827,6 +895,8 @@ export default function DeunggiroApp({
     if (supabase) await supabase.auth.signOut();
     inboxVersion.current++;
     inboxAccount.current = null;
+    catalogSearchSeq.current++;
+    setCatalogSearching(false);
     loadedOlderAlerts.current = false;
     setInboxCursor(null);
     setLoadingOlderAlerts(false);
@@ -1035,10 +1105,19 @@ export default function DeunggiroApp({
             properties={properties}
             documents={documents}
             watchlist={watchlist}
-            initialLoading={initialLoading}
+            initialLoading={initialLoading || catalogSearching}
+            onQuerySubmitted={handleCatalogSearch}
             onOpenDetail={(prop) => setSelectedPropertyId(prop.id)}
             onToggleWatch={handleToggleWatch}
             onGoShare={() => setTab('share')}
+            onRegisterUid={(targetId) => {
+              if (!user && !demoEnabled) {
+                router.push('/login');
+                return Promise.resolve(false);
+              }
+              return handleBulkAddWatch([{ targetId, memo: '' }]);
+            }}
+            onGoWatchlist={() => { setFocusWatchUid(null); setTab('watchlist'); }}
           />
         )}
         {tab === 'share' && (
@@ -1167,6 +1246,7 @@ export default function DeunggiroApp({
         property={selectedProperty}
         documents={selectedPropertyDocs}
         isWatched={Boolean(selectedWatchItem)}
+        watchItem={selectedWatchItem}
         openingDocId={openingDocId}
         watchBusy={watchBusy}
         onOpenPdfNewWindow={handleOpenPdfNewTab}

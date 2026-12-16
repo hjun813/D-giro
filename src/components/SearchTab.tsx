@@ -6,6 +6,7 @@ import {
   type RegistryProperty,
   type WatchItem,
 } from '@/lib/demo-catalog';
+import { watchTargetId } from '@/lib/monitor/watch-target';
 import { POINTS_CONFIG } from '@/lib/points-config';
 
 interface SearchTabProps {
@@ -16,6 +17,9 @@ interface SearchTabProps {
   onOpenDetail: (property: RegistryProperty) => void;
   onToggleWatch: (property: RegistryProperty) => void;
   onGoShare: () => void;
+  onRegisterUid: (targetId: string) => Promise<boolean>;
+  onGoWatchlist: () => void;
+  onQuerySubmitted?: (query: string) => void;
 }
 
 type SortOption = 'issued_desc' | 'created_desc' | 'watched_desc';
@@ -71,12 +75,50 @@ export default function SearchTab({
   onOpenDetail,
   onToggleWatch,
   onGoShare,
+  onRegisterUid,
+  onGoWatchlist,
+  onQuerySubmitted,
 }: SearchTabProps) {
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState<'all' | '집합건물' | '건물' | '토지'>('all');
   const [sortBy, setSortBy] = useState<SortOption>('issued_desc');
+  const [personalOpen, setPersonalOpen] = useState(false);
+  const [personalUid, setPersonalUid] = useState('');
+  const [personalBusy, setPersonalBusy] = useState(false);
+  const [personalError, setPersonalError] = useState('');
+  const [justRegistered, setJustRegistered] = useState<string | null>(null);
+  const watchId = watchTargetId(personalUid);
+  const propertiesById = useMemo(() => new Map(properties.map(property => [property.id, property])), [properties]);
+  const registeredWatch = watchId ? watchlist.find(item =>
+    watchTargetId(item.targetId) === watchId ||
+    watchTargetId(propertiesById.get(item.targetId)?.registryUniqueNo) === watchId,
+  ) : undefined;
+  const searchWatchId = watchTargetId(query);
 
-  const watchedSet = useMemo(() => new Set(watchlist.map((w) => w.targetId)), [watchlist]);
+  function openPersonalRegistration() {
+    if (searchWatchId) setPersonalUid(searchWatchId.slice(5));
+    setPersonalError('');
+    setPersonalOpen(true);
+  }
+
+  async function registerPersonal(event: React.FormEvent) {
+    event.preventDefault();
+    if (personalBusy || registeredWatch) return;
+    if (!watchId) {
+      setPersonalError('등기사항증명서에서 확인한 부동산 고유번호 14자리를 입력해 주세요.');
+      return;
+    }
+    setPersonalError('');
+    setPersonalBusy(true);
+    try {
+      if (await onRegisterUid(watchId)) setJustRegistered(watchId);
+    } finally {
+      setPersonalBusy(false);
+    }
+  }
+
+
+  const watchedSet = useMemo(() => new Set(watchlist.flatMap(w => [w.targetId, watchTargetId(w.targetId)])), [watchlist]);
 
   const docsByProperty = useMemo(() => {
     const map = new Map<string, RegistryDocumentItem[]>();
@@ -93,10 +135,12 @@ export default function SearchTab({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const queryUid = watchTargetId(q);
     return properties
       .filter((prop) => {
         if (typeFilter !== 'all' && prop.propertyType !== typeFilter) return false;
         if (!q) return true;
+        if (queryUid && watchTargetId(prop.registryUniqueNo) === queryUid) return true;
         const haystack = [
           prop.address,
           prop.buildingName,
@@ -106,7 +150,7 @@ export default function SearchTab({
         ]
           .join(' ')
           .toLowerCase();
-        return haystack.includes(q);
+        return q.normalize('NFKC').split(/\s+/).every(term => haystack.normalize('NFKC').includes(term));
       })
       .map((prop) => {
         const list = docsByProperty.get(prop.id) || [];
@@ -114,7 +158,7 @@ export default function SearchTab({
           property: prop,
           latestDoc: list[0] || null,
           docCount: list.length,
-          watched: watchedSet.has(prop.id),
+          watched: watchedSet.has(prop.id) || (watchTargetId(prop.registryUniqueNo) !== null && watchedSet.has(watchTargetId(prop.registryUniqueNo)!)),
         };
       })
       .sort((a, b) => {
@@ -135,12 +179,12 @@ export default function SearchTab({
       {/* Compact Light Search Hero */}
       <section className="search-hero-band">
         <div className="search-hero-inner">
-          <h1 className="search-hero-title">공유된 등기부등본을 주소로 바로 확인하세요</h1>
+          <h1 className="search-hero-title">공유된 등기 요약을 주소로 확인하세요</h1>
           <p className="search-hero-sub">
-            공유된 PDF로 열람 수수료를 아끼고, 관심 물건의 권리 변동을 알림으로 받아보세요.
+            공유 당시의 권리 정보를 확인하고, 집을 관심 등록해 확인된 등기신청 사건을 앱 알림으로 받아보세요.
           </p>
 
-          <form className="integrated-search-form" onSubmit={(e) => e.preventDefault()} role="search">
+          <form className="integrated-search-form" onSubmit={e => { e.preventDefault(); if (!initialLoading && query.trim()) onQuerySubmitted?.(query.trim()); }} role="search">
             <div className="integrated-search-box">
               <svg className="integrated-search-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                 <circle cx="11" cy="11" r="7" />
@@ -163,11 +207,50 @@ export default function SearchTab({
                   ×
                 </button>
               )}
-              <button type="submit" className="integrated-submit-btn">
+              <button type="submit" className="integrated-submit-btn" disabled={initialLoading}>
                 검색
               </button>
             </div>
           </form>
+
+
+          <div className="wl-header-actions">
+            <button type="button" className="btn btn-secondary btn-sm" onClick={openPersonalRegistration}
+              aria-expanded={personalOpen} aria-controls="personal-watch-registration">
+              내 집 · 임차 주택 관심 등록
+            </button>
+          </div>
+          {personalOpen && (
+            <form id="personal-watch-registration" className="card-panel bulk-box" onSubmit={registerPersonal}>
+              <h2>공유된 등기가 없어도 관심 등록할 수 있어요</h2>
+              <p>내 집이나 임차 주택의 등기사항증명서에 적힌 부동산 고유번호를 입력하세요. 주소만으로는 동·호수를 추정해 등록하지 않아요.</p>
+              <label htmlFor="personal-watch-uid">부동산 고유번호 14자리</label>
+              <input id="personal-watch-uid" type="text" inputMode="numeric" maxLength={21}
+                placeholder="예: 9000-0000-000001" value={personalUid} disabled={personalBusy}
+                aria-invalid={Boolean(personalError)}
+                aria-describedby={personalError ? 'personal-watch-error' : undefined}
+                onChange={event => {
+                  setPersonalUid(event.target.value);
+                  setPersonalError('');
+                  setJustRegistered(null);
+                }}
+              />
+              {personalError && <p id="personal-watch-error" role="alert">{personalError}</p>}
+              {(registeredWatch || (watchId !== null && justRegistered === watchId)) ? (
+                <div role="status">
+                  <strong>관심 등록 완료</strong>
+                  <p>{registeredWatch?.lastSuccessAt
+                    ? `마지막 정상 확인: ${new Date(registeredWatch.lastSuccessAt).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })} (한국 시간)`
+                    : '아직 정상 확인 기록이 없어요. 등록만으로 변동이 없다는 뜻은 아니에요.'}</p>
+                  <button type="button" className="btn btn-secondary btn-sm" onClick={onGoWatchlist}>관리 물건 확인</button>
+                </div>
+              ) : (
+                <button type="submit" className="btn btn-primary btn-sm" disabled={personalBusy}>
+                  {personalBusy ? '등록 중…' : '관심 물건으로 등록'}
+                </button>
+              )}
+            </form>
+          )}
 
           <div className="suggest-links" aria-label="추천 검색어">
             <span className="suggest-links-label">추천</span>
@@ -176,7 +259,7 @@ export default function SearchTab({
                 key={word}
                 type="button"
                 className={`suggest-link ${query === word ? 'is-active' : ''}`}
-                onClick={() => setQuery(query === word ? '' : word)}
+                onClick={() => { const next = query === word ? '' : word; setQuery(next); if (next && !initialLoading) onQuerySubmitted?.(next); }}
               >
                 {word}
               </button>

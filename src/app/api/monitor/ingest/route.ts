@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
+import { registryAlertPurposeCode } from '@/lib/monitor/inbox';
 import { getRegistryMonitorAdmin } from '@/lib/monitor/access.server';
 import {
   MANUAL_RESULT_TEXT_LIMIT,
@@ -74,7 +75,9 @@ export async function POST(request: NextRequest) {
       p_checked_at: result.checkedAt,
       p_status: result.status,
       p_known_applications: projected.knownApplications,
-      p_events: projected.events.map(({ eventKey, kind }) => ({ event_key: eventKey, kind })),
+      p_events: projected.events.map(({ eventKey, kind, application }) => ({
+        event_key: eventKey, kind, purpose_code: registryAlertPurposeCode(application.purpose),
+      })),
     }).single<{ outcome: string; events_created: number; notifications_created: number }>();
     if (commitError || !saved) break;
 

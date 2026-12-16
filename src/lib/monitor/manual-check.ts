@@ -35,7 +35,12 @@ export function parseManualRegistryResult(propertyUid: string, rawText: string, 
       errorMessage: '확인된 0건 JSON만 등록할 수 있습니다. 사건이 있으면 전체 결과 표를 확인해 주세요.',
     };
   }
-  const result = parseApplicationResultText({ ...source, rawText });
+  // A validated property header is context, not an application row. Strip
+  // only a standalone header: unknown or partially copied table rows still fail.
+  const screenText = rawText.split(/\r?\n/).filter(line =>
+    !/^[ \t]*(?:부동산[ \t]*)?고유[ \t]*번호[ \t]*[:：]?[ \t]*(?:[0-9]{14}|[0-9]{4}[- ][0-9]{4}[- ][0-9]{6})[ \t]*$/.test(line),
+  ).join('\n');
+  const result = parseApplicationResultText({ ...source, rawText: screenText });
   const keys = new Set(result.applications.map(applicationKey));
   if (keys.size !== result.applications.length) {
     return { ...source, status: 'failed', applications: [], errorCode: 'AMBIGUOUS_RECEIPT',

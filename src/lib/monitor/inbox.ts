@@ -41,3 +41,13 @@ export function describeRegistryAlert(
   }
   return { label: '신청 접수', message: `${prefix}새 등기신청 사건이 확인됐어요. 접수만으로 등기가 완료된 것은 아니에요.` };
 }
+
+/** Only exact known purposes may be projected from imported manual source text. */
+export function registryAlertPurposeCode(value: unknown): keyof typeof purposes | null {
+  if (typeof value !== 'string' || value.length > 100) return null;
+  const normalized = value.normalize('NFKC').replace(/\s+/g, '');
+  for (const [key, label] of Object.entries(purposes)) {
+    if (normalized === label.replace(/\s+/g, '')) return key as keyof typeof purposes;
+  }
+  return null;
+}

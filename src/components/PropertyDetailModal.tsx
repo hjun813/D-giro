@@ -5,6 +5,7 @@ import {
   formatKstDateTime,
   type RegistryDocumentItem,
   type RegistryProperty,
+  type WatchItem,
 } from '@/lib/demo-catalog';
 import { POINTS_CONFIG } from '@/lib/points-config';
 import { useBodyScrollLock } from '@/lib/useBodyScrollLock';
@@ -14,6 +15,7 @@ interface PropertyDetailModalProps {
   property: RegistryProperty | null;
   documents: RegistryDocumentItem[];
   isWatched: boolean;
+  watchItem?: WatchItem | null;
   openingDocId: string | null;
   watchBusy: boolean;
   onOpenPdfNewWindow: (property: RegistryProperty, doc: RegistryDocumentItem) => void;
@@ -66,6 +68,7 @@ export default function PropertyDetailModal({
   property,
   documents,
   isWatched,
+  watchItem,
   openingDocId,
   watchBusy,
   onOpenPdfNewWindow,
@@ -99,6 +102,13 @@ export default function PropertyDetailModal({
 
   const sortedDocs = [...documents].sort((a, b) => (b.issuedAt || '').localeCompare(a.issuedAt || ''));
   const latestDoc = sortedDocs[0] || null;
+  const paidUntil = Date.parse(watchItem?.alertPaidUntil || '');
+  const paused = watchItem?.alertPlan === 'paid' && Number.isFinite(paidUntil) && paidUntil <= Date.now();
+  const lastVerified = watchItem?.lastSuccessAt;
+  const monitorTitle = paused ? '앱 알림 만료' : !lastVerified ? '관심 등록됨 · 첫 정상 확인 대기'
+    : watchItem?.status === 'failed' ? '최근 조회 실패'
+      : watchItem?.status === 'received' ? '등기신청 사건 확인'
+        : watchItem?.status === 'completed' ? '등기 처리 완료 이력' : '마지막 확인에서 변동 미감지';
   const isOpeningLatest = Boolean(latestDoc && openingDocId === latestDoc.id);
   const rights = summarizeRights(latestDoc);
   const displayAddress = cleanDisplayAddress(property.address, property.buildingName);
@@ -165,7 +175,7 @@ export default function PropertyDetailModal({
           <div className="pm-header-text">
             <div className="pm-header-tags">
               <span className="pm-type-label">{property.propertyType}</span>
-              {isWatched && <span className="pm-watch-pill">변동 알림 중</span>}
+              {isWatched && <span className="pm-watch-pill">{paused ? '앱 알림 만료' : '관심 등록됨'}</span>}
             </div>
             <h2 id="detail-modal-title" className="pm-title">
               {property.buildingName}
@@ -292,6 +302,17 @@ export default function PropertyDetailModal({
             </section>
           )}
 
+          {isWatched && (
+            <section className="pm-history" aria-label="등기신청 확인 상태">
+              <div className="pm-history-head"><h3>{monitorTitle}</h3></div>
+              <p>{lastVerified ? <>마지막 정상 확인: {formatKstDateTime(lastVerified)}</> :
+                '이 물건의 정상 조회 결과가 아직 저장되지 않았어요.'}</p>
+              {watchItem?.status === 'failed' && <p>마지막 정상 결과는 유지됐지만, 그 이후 상태는 확인되지 않았어요.</p>}
+              {paused && <p>관심 목록은 남아 있어요. 내 관리 물건에서 앱 알림을 다시 연장할 수 있어요.</p>}
+              <p>신청 접수나 알림 없음만으로 현재 권리관계가 안전하다고 판단할 수 없어요.</p>
+            </section>
+          )}
+
           {/* Legal Notice inside Body Bottom */}
           <div className="pm-legal-notice">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
@@ -319,7 +340,7 @@ export default function PropertyDetailModal({
                 <span>처리 중</span>
               </>
             ) : isWatched ? (
-              '변동 알림 중'
+              '관심 등록 해제'
             ) : (
               <>
                 <span>변동 알림 켜기</span>

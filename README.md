@@ -5,7 +5,7 @@
 
 ## 핵심 기능
 
-- **개인:** 주소·건물명·부동산 고유번호로 회원이 공유한 등기 요약을 열람하고, 관심 물건의 새 등기신청과 처리 완료를 앱 알림함에서 확인합니다. 신청 접수는 등기 완료나 권리관계 확정과 다릅니다.
+- **개인:** 주소·건물명·부동산 고유번호로 회원이 공유한 등기 요약을 열람하고, 관심 물건의 새 등기신청과 처리 완료를 앱 알림함에서 확인합니다. 신청 접수는 등기 완료나 권리관계 확정과 다릅니다. 공유본이 없어도 정확한 부동산 고유번호로 내 집을 등록할 수 있고, 첫 정상 조회 전에는 확인 대기로 표시합니다.
 - **금융·법인 실무:** 공유할 권한이 있는 PDF를 일괄 등록하고, 고객 정보가 담긴 원문 대신 선택된 요약만 공유합니다. 14자리 고유번호를 한 줄에 하나씩 일괄 등록하고 물건별 메모·변동 상태를 확인할 수 있습니다. 기업 내 팀 좌석이나 고객별 접근권한은 이 버전 범위에 포함되지 않습니다.
 - **포인트:** 실제 최신 등기 요약 공유 시 +100P. 가입 포인트 100P는 한 번만 지급합니다. 새 요약 열람은 KST 기준 하루 10건 무료, 이후 10P이며 이미 열람한 버전에는 재차감하지 않습니다. 첫 관심 물건의 앱 알림은 무료, 추가 물건은 30P로 30일간 알림을 켭니다. 만료되면 목록·메모는 남고, 회원이 명시적으로 연장해야 다시 포인트가 차감됩니다.
 - **운영 경계:** 제목과 종류를 구분한 앱 알림 및 관리자 수동 확인 기능과 함께, 격리 시험용 하루 1회 수집기가 들어 있습니다. 실제 인터넷등기소 자동 조회, 문자/카카오 발송은 아직 켜지 않았습니다.
@@ -45,6 +45,7 @@ npm run dev
    - [0011_member_registry_inbox.sql](supabase/migrations/0011_member_registry_inbox.sql)
    - [0012_registry_wallet_and_alert_coverage.sql](supabase/migrations/0012_registry_wallet_and_alert_coverage.sql)
    - [0013_atomic_registry_summary_publication.sql](supabase/migrations/0013_atomic_registry_summary_publication.sql)
+   - [0014_registry_catalog_and_alert_purpose.sql](supabase/migrations/0014_registry_catalog_and_alert_purpose.sql)
 3. **Authentication > Providers**에서 Email 인증을 활성화하고 Redirect URL에 `http://localhost:4173/auth/callback`을 등록합니다.
 
 ## 고유번호와 소유자명으로 단건 자동 조회 시험
