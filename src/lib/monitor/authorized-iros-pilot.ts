@@ -94,12 +94,17 @@ export async function readPrivateIrosPlan(path: string): Promise<unknown> {
   const fd = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await fd.stat();
-    if (!stat.isFile() || stat.nlink!==1 || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size < 1 || stat.size > 16_384)
+    if (!stat.isFile() || stat.nlink!==1 || stat.uid !== process.getuid() || stat.mode & 0o077 || stat.size < 1 || stat.size > 1_048_576)
       throw Error('private_config_invalid');
     const buffer = Buffer.alloc(stat.size + 1);
-    const {bytesRead} = await fd.read(buffer,0,buffer.length,0);
-    if (bytesRead !== stat.size) throw Error('private_config_invalid');
-    return JSON.parse(buffer.toString('utf8', 0, bytesRead));
+    let offset=0;
+    while (offset<buffer.length) {
+      const {bytesRead}=await fd.read(buffer,offset,buffer.length-offset,offset);
+      if (!bytesRead) break;
+      offset+=bytesRead;
+    }
+    if (offset!==stat.size) throw Error('private_config_invalid');
+    return JSON.parse(buffer.toString('utf8',0,offset));
   } finally { await fd.close(); }
 }
 

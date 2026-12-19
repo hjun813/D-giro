@@ -21,7 +21,7 @@ fi
 
 max_seconds="${REGISTRY_IROS_RUN_TIMEOUT_SECONDS:-300}"
 if [[ ! "$max_seconds" =~ ^[0-9]{2,3}$ ]] ||
-   (( 10#$max_seconds < 30 || 10#$max_seconds > 600 )); then
+   (( 10#$max_seconds < 30 || 10#$max_seconds > 840 )); then
   printf '%s\n' 'registry_runner result=invalid_timeout' >&2
   exit 64
 fi

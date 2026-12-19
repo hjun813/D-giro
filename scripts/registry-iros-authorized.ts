@@ -1,5 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { approvedIrosOrigin, parseApprovedIrosPlan, parseApprovedIrosProbe, readPrivateIrosPlan, runApprovedIrosDay } from '../src/lib/monitor/authorized-iros-pilot.ts';
+import { parseApprovedIrosBatch, runApprovedIrosBatch } from '../src/lib/monitor/authorized-iros-batch.ts';
+import type { AuthorizedIrosPlan } from '../src/lib/monitor/authorized-iros-pilot.ts';
 import type { RegistryRpc } from '../src/lib/monitor/collection-worker.ts';
 import { PlaywrightIrosTransport } from '../src/lib/monitor/providers/iros-browser-transport.ts';
 import { lookupIrosOnce } from '../src/lib/monitor/providers/iros-once.ts';
@@ -33,13 +35,16 @@ async function main() {
     return;
   }
   const plan=parseApprovedIrosPlan(privatePlan);
-  if (!plan) { summary('approval_contract_or_session_invalid'); process.exitCode=2; return; }
+  const batch=plan ? null : parseApprovedIrosBatch(privatePlan);
+  if (!plan && !batch) { summary('approval_contract_or_session_invalid'); process.exitCode=2; return; }
   let url:URL;
   try {
     url=new URL(rawSupabaseUrl!);
     if (url.protocol!=='https:' || !/^[a-z0-9-]+\.supabase\.co$/.test(url.hostname) ||
         url.port||url.username||url.password||url.pathname!=='/'||url.search||url.hash) throw new Error();
   } catch { summary('database_configuration_invalid'); process.exitCode=2; return; }
+  const budgetSeconds=Number(process.env.REGISTRY_IROS_RUN_TIMEOUT_SECONDS ?? 300);
+  if (batch && (!Number.isInteger(budgetSeconds) || budgetSeconds<120 || budgetSeconds>840)) { summary('batch_timeout_invalid'); process.exitCode=2; return; }
   if (command==='preflight') { summary('configuration_valid_not_connected'); return; }
 
   const client = createClient(url.origin,key!,{
@@ -51,12 +56,25 @@ async function main() {
     if (response.error) throw new Error('database_operation_failed');
     return response.data as T;
   };
-  const result=await runApprovedIrosDay(plan,rpc,async ()=>{
+  const launch=async (target:AuthorizedIrosPlan)=>{
     const transport=await PlaywrightIrosTransport.launchAuthorizedSession({
-      storageStatePath:sessionPath,authorization:plan.authorization,
+      storageStatePath:sessionPath,authorization:target.authorization,
     });
     return {transport,close:()=>transport.close()};
-  });
+  };
+  if (batch) {
+    const now=new Date();
+    const end=new Date(now);
+    // The existing 18:45 KST cutoff is 09:45 UTC (no daylight saving).
+    end.setUTCHours(9,45,0,0);
+    const budgetMs=Math.min((budgetSeconds-10)*1000,+end - +now);
+    if (budgetMs<90_000) { summary('batch_outside_budget'); process.exitCode=3; return; }
+    const result=await runApprovedIrosBatch(batch,rpc,launch,{budgetMs});
+    console.log(JSON.stringify(result));
+    if (result.status!=='batch_complete') process.exitCode=3;
+    return;
+  }
+  const result=await runApprovedIrosDay(plan!,rpc,()=>launch(plan!));
   summary(result.status,result.alerts);
   if (result.status!=='ok' && result.status!=='no_eligible_claim') process.exitCode=3;
 }
