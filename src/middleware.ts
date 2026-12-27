@@ -55,7 +55,11 @@ export async function middleware(request: NextRequest) {
     return NextResponse.redirect(destUrl);
   }
 
-  return response;
+  const forwarded = new Headers(request.headers);
+  forwarded.set('x-dgiro-initial-auth', user ? 'authenticated' : 'anonymous');
+  const next = NextResponse.next({ request: { headers: forwarded } });
+  for (const cookie of response.cookies.getAll()) next.cookies.set(cookie);
+  return next;
 }
 
 export const config = {

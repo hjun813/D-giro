@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string; error?: string; mode?: string }>;
+  searchParams: Promise<{ next?: string; error?: string; mode?: string; reason?: string }>;
 }) {
   const params = await searchParams;
   const { configured } = getSupabaseConfig();
@@ -23,6 +23,7 @@ export default async function LoginPage({
       supabaseConfigured={configured}
       nextPath={params.next}
       initialError={params.error}
+      idleSignedOut={params.reason === 'idle'}
     />
   );
 }
