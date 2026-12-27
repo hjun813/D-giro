@@ -1,58 +1,58 @@
 .shell {
-  --ink:#182d39; --muted:#566269; --paper:#fbfaf6; --green:#285954; --line:#deddd5;
+  --ink:#191f28; --muted:#4e5968; --paper:#ffffff; --blue:#1b72dc; --line:#e5e8eb;
   color:var(--ink); background:#fff; min-height:100vh;
   font-family:'Pretendard Variable',Pretendard,-apple-system,BlinkMacSystemFont,'Malgun Gothic',sans-serif;
   font-weight:400; line-height:1.55; word-break:keep-all;
 }
 .shell a {text-decoration:none}
-.shell :is(a,button):focus-visible {outline:3px solid #2a756e;outline-offset:4px}
-.header {background:#fff;border-bottom:1px solid #eeede7}
+.shell :is(a,button):focus-visible {outline:3px solid #1b72dc;outline-offset:4px}
+.header {background:#fff;border-bottom:1px solid #eef0f3}
 .headerInner {width:min(100% - 80px,1200px);margin:auto;height:76px;display:flex;align-items:center;justify-content:space-between;gap:26px}
 .brand {display:inline-flex;align-items:center;gap:9px;color:var(--ink);font-size:25px;font-weight:760;letter-spacing:-.05em;flex:0 0 auto}
 .brand img {border-radius:8px}
 .navigation,.account {display:flex;align-items:center;gap:32px}
 .navigation {margin-left:auto;margin-right:32px}
 .navigation a,.navLink {font-weight:550;color:var(--ink);font-size:15px}
-.navigation a:hover,.navLink:hover {color:var(--green);text-decoration:underline;text-underline-offset:5px}
+.navigation a:hover,.navLink:hover {color:var(--blue);text-decoration:underline;text-underline-offset:5px}
 .navLink,.navSignup,.primary,.closingButton {font-family:inherit;cursor:pointer}
 .navLink {border:0;padding:8px 0;background:none}
 .account {gap:20px}
-.navSignup {padding:10px 19px;border-radius:5px;border:1px solid var(--ink);color:var(--ink);background:#fff;font-size:14px;font-weight:600;white-space:nowrap}
-.navSignup:hover {background:#f3f6f4}
+.navSignup {padding:10px 19px;border-radius:8px;border:1px solid #d9e0e8;color:var(--ink);background:#fff;font-size:14px;font-weight:600;white-space:nowrap}
+.navSignup:hover {background:#f2f6fc}
 .hero {background:var(--paper)}
-.heroInner {width:min(100% - 80px,1200px);margin:auto;display:grid;grid-template-columns:.85fr 1.15fr;align-items:center;gap:54px;padding:76px 0 88px}
-.copy h1 {margin:0;font-size:clamp(40px,4.6vw,64px);font-weight:700;letter-spacing:-.045em;line-height:1.23}
+.heroInner {width:min(100% - 80px,1200px);margin:auto;display:grid;grid-template-columns:.85fr 1.15fr;align-items:center;gap:48px;padding:70px 0 84px}
+.copy h1 {margin:0;font-size:clamp(40px,4.25vw,60px);font-weight:700;letter-spacing:-.045em;line-height:1.24}
 .lead {font-size:19px;line-height:1.75;color:var(--muted);font-weight:450;margin:23px 0 32px}
-.primary,.closingButton {display:inline-flex;justify-content:center;align-items:center;border:1px solid var(--green);background:var(--green);color:#fff;padding:15px 26px;min-height:53px;font-size:16px;font-weight:650;border-radius:6px}
-.primary:hover {background:#1d4642}
-.heroArt,.serviceArt {position:relative;overflow:hidden;background:#efeae0}
-.heroArt {aspect-ratio:1.35}
+.primary,.closingButton {display:inline-flex;justify-content:center;align-items:center;border:1px solid var(--blue);background:var(--blue);color:#fff;padding:15px 26px;min-height:53px;font-size:16px;font-weight:650;border-radius:9px}
+.primary:hover {background:#125cb9}
+.heroArt,.serviceArt {position:relative;overflow:hidden;background:#f5f7fa;border-radius:18px}
+.heroArt {aspect-ratio:1.45}
 .heroArt img,.serviceArt img {object-fit:cover}
-.service,.audience {width:min(100% - 80px,1120px);margin:auto;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:88px;padding:110px 0}
-.serviceArt {aspect-ratio:1.28}
-.sectionLabel {margin:0 0 17px;font-size:15px;color:var(--green);font-weight:650}
+.service,.audience {width:min(100% - 80px,1120px);margin:auto;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:76px;padding:100px 0}
+.serviceArt {aspect-ratio:1.33}
+.sectionLabel {margin:0 0 17px;font-size:15px;color:var(--blue);font-weight:650}
 .shell h2 {font-size:clamp(30px,3.15vw,43px);font-weight:680;line-height:1.3;letter-spacing:-.045em;margin:0}
 .serviceCopy > p:not(.sectionLabel) {font-size:18px;line-height:1.75;color:var(--muted);margin:22px 0 0}
-.inlineLink {margin-top:28px;display:inline-flex;align-items:center;gap:12px;color:var(--green);font-weight:650;font-size:16px}
+.inlineLink {margin-top:28px;display:inline-flex;align-items:center;gap:12px;color:var(--blue);font-weight:650;font-size:16px}
 .inlineLink:hover {text-decoration:underline;text-underline-offset:5px}
-.how {background:#f2f5f2}
+.how {background:#f5f7fa}
 .howInner {width:min(100% - 80px,1120px);margin:auto;padding:80px 0}
 .howInner > h2 {max-width:670px}
 .steps {padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:38px;margin:42px 0 25px}
-.steps li {border-top:1px solid #b7c7bc;padding-top:24px}
-.number {color:var(--green);font-size:16px;font-weight:550;font-variant-numeric:tabular-nums}
+.steps li {border-top:1px solid #d7dfe9;padding-top:24px}
+.number {color:var(--blue);font-size:16px;font-weight:550;font-variant-numeric:tabular-nums}
 .steps h3,.audience h3 {font-size:24px;font-weight:650;letter-spacing:-.035em;margin:12px 0 9px}
 .steps p,.audience p {margin:0;color:var(--muted);font-size:17px;line-height:1.7}
 .notice {color:var(--muted);font-size:14px;margin:24px 0 0}
 .audience {align-items:start}
 .audience article + article {border-top:1px solid var(--line);margin-top:24px;padding-top:24px}
 .audience h3 {margin-top:0}
-.closing {background:#233f3b;color:#fff}
+.closing {background:#14243b;color:#fff}
 .closing > div {width:min(100% - 80px,1120px);margin:auto;padding:47px 0;display:flex;align-items:center;justify-content:space-between;gap:24px}
 .closing h2 {font-size:clamp(26px,3vw,36px)}
-.closingButton {background:#fff;color:#233f3b;border-color:#fff;flex-shrink:0}
-.closingButton:hover {background:#eaf0e9}
-.footer {background:#fbfaf6}
+.closingButton {background:#fff;color:#14243b;border-color:#fff;flex-shrink:0}
+.closingButton:hover {background:#e7effc}
+.footer {background:#f7f8fa}
 .footerInner {width:min(100% - 80px,1120px);padding:36px 0;margin:auto;display:flex;align-items:flex-start;gap:32px}
 .footer p {font-size:13px;color:var(--muted);line-height:1.7;margin:2px 0 0}
 .footer a:last-child {margin-left:auto;color:var(--muted);white-space:nowrap;font-size:14px}
@@ -69,7 +69,7 @@
   .brand img {width:29px;height:29px}
   .heroInner,.service,.audience {grid-template-columns:1fr;gap:30px}
   .heroInner {padding:48px 0 32px}
-  .copy h1 {font-size:clamp(39px,8.6vw,54px)}
+  .copy h1 {font-size:clamp(36px,8.6vw,51px)}
   .lead {margin:18px 0 24px}
   .desktopBreak {display:none}
   .heroArt {aspect-ratio:1.5}
