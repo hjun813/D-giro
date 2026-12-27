@@ -13,6 +13,7 @@ interface AuthPageViewProps {
   supabaseConfigured: boolean;
   nextPath?: string;
   initialError?: string;
+  idleSignedOut?: boolean;
 }
 
 function sanitizeNextPath(raw?: string): string {
@@ -51,6 +52,7 @@ export default function AuthPageView({
   supabaseConfigured,
   nextPath,
   initialError,
+  idleSignedOut,
 }: AuthPageViewProps) {
   const router = useRouter();
   const safeNext = sanitizeNextPath(nextPath);
@@ -69,7 +71,8 @@ export default function AuthPageView({
   const [pendingConfirmEmail, setPendingConfirmEmail] = useState<string | null>(null);
   const [canResendFromLogin, setCanResendFromLogin] = useState(false);
   const [message, setMessage] = useState<{ type: 'error' | 'info' | 'success'; text: string } | null>(
-    initialError ? { type: 'error', text: mapAuthError(initialError) } : null,
+    initialError ? { type: 'error', text: mapAuthError(initialError) }
+      : idleSignedOut ? { type: 'info', text: '30분 동안 사용하지 않아 자동으로 로그아웃되었어요. 다시 로그인해 주세요.' } : null,
   );
 
   useEffect(() => {

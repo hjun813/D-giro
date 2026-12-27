@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
+import { headers } from 'next/headers';
 import './globals.css';
+import IdleSessionGuard from '@/components/IdleSessionGuard';
 
 export const metadata: Metadata = {
   title: '등기로 — 등기부등본 공유·열람 & 변동 알림',
@@ -14,7 +16,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const initialAuth = (await headers()).get('x-dgiro-initial-auth') === 'authenticated';
   return (
     <html lang="ko">
       <head>
@@ -23,7 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           href="https://cdn.jsdelivr.net/npm/pretendard@1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.css"
         />
       </head>
-      <body>{children}</body>
+      <body><IdleSessionGuard initialAuth={initialAuth}>{children}</IdleSessionGuard></body>
     </html>
   );
 }
