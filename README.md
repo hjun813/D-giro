@@ -46,6 +46,12 @@ npm run dev
    - [0012_registry_wallet_and_alert_coverage.sql](supabase/migrations/0012_registry_wallet_and_alert_coverage.sql)
    - [0013_atomic_registry_summary_publication.sql](supabase/migrations/0013_atomic_registry_summary_publication.sql)
    - [0014_registry_catalog_and_alert_purpose.sql](supabase/migrations/0014_registry_catalog_and_alert_purpose.sql)
+   - [0017_registry_legacy_publication.sql](supabase/migrations/0017_registry_legacy_publication.sql)
+
+   Service-only release: versions 0015 and 0016 belong to the independent collector branch. Keep the existing migration history; when integrating those versions later, explicitly include the earlier missing migrations (Supabase CLI --include-all after reviewing the migration list), rather than renumbering applied migrations.
+
+   Before promoting this service release on Vercel, verify the target Supabase database, take a recoverable backup, and run the outstanding service migrations in order during a coordinated release window. The old frontend uses direct writes that the new policies intentionally revoke, and the new frontend requires the new RPCs. Existing private originals remain owner-only, unconsented legacy summaries stay private, and existing watchlist rows are grandfathered without another charge. Do not enable the live collector as part of the web release.
+
 3. **Authentication > Providers**에서 Email 인증을 활성화하고 Redirect URL에 `http://localhost:4173/auth/callback`을 등록합니다.
 
 ## 고유번호와 소유자명으로 단건 자동 조회 시험

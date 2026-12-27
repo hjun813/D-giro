@@ -108,16 +108,49 @@ export async function POST(request: NextRequest) {
         { status: 422 },
       );
     }
-    const propertyId = registryDocumentTarget(parsed.registryUniqueNo, requestedPropertyId);
-    if (!propertyId || !parsed.address) {
+    const canonicalId = registryDocumentTarget(parsed.registryUniqueNo, requestedPropertyId);
+    if (!canonicalId || !parsed.address) {
       return NextResponse.json(
         { status: 'unreadable', message: 'PDF의 주소·부동산 고유번호를 확인하고 선택한 물건과 일치하는지 확인해 주세요.' },
         { status: 422 },
       );
     }
 
-    if (isTestSamplePropertyId(propertyId)) {
+    if (isTestSamplePropertyId(canonicalId)) {
       return NextResponse.json({ message: '예시 PDF는 서비스에 공유하거나 포인트로 적립할 수 없어요.' }, { status: 422 });
+    }
+
+    // Preserve existing legacy/PNU primary keys and document/watchlist references.
+    // Resolve only exact registry-number matches, never an address or a client-supplied alias.
+    const { data: matches, error: matchError } = await admin.from('properties')
+      .select('id, registry_unique_no')
+      .in('registry_unique_no', [parsed.registryUniqueNo!, parsed.registryUniqueNo!.replaceAll('-', '')])
+      .limit(2);
+    if (matchError) throw new Error('property identity lookup failed');
+    if ((matches?.length || 0) > 1) throw new Error('ambiguous existing registry identity');
+    const propertyId = matches?.[0]?.id || canonicalId;
+    if (isTestSamplePropertyId(propertyId)) throw new Error('test property identity');
+
+    // Heal an orphaned document's property row before returning a duplicate.
+    // Do not overwrite an existing property's metadata or change its primary key.
+    const { error: propertyError } = matches?.length ? { error: null } : await admin.from('properties').upsert({
+      id: propertyId,
+      registry_unique_no: parsed.registryUniqueNo,
+      location_name: parsed.buildingName || '등록 부동산',
+      address: parsed.address,
+      property_type: parsed.propertyType,
+      building_name: parsed.buildingName || '등기 대상',
+      unit_name: parsed.unitName || null,
+      area_text: parsed.areaText || null,
+      structure: parsed.structure || null,
+    }, { onConflict: 'id', ignoreDuplicates: true });
+    if (propertyError) throw new Error('property save failed');
+
+    const { data: saved, error: savedError } = await admin.from('properties')
+      .select('id, registry_unique_no').eq('id', propertyId).limit(1);
+    if (savedError || saved?.length !== 1 ||
+      saved[0].registry_unique_no?.replaceAll('-', '') !== parsed.registryUniqueNo!.replaceAll('-', '')) {
+      throw new Error('property identity conflict');
     }
 
     // A duplicate check never discloses another uploader or the original file.
@@ -131,19 +164,6 @@ export async function POST(request: NextRequest) {
     if (existing.data?.length) {
       return NextResponse.json({ status: 'duplicate', propertyId, pointsAwarded: 0, message: '이미 공유된 등기 요약이에요.' }, noCache);
     }
-
-    const { error: propertyError } = await admin.from('properties').upsert({
-      id: propertyId,
-      registry_unique_no: parsed.registryUniqueNo,
-      location_name: parsed.buildingName || '등록 부동산',
-      address: parsed.address,
-      property_type: parsed.propertyType,
-      building_name: parsed.buildingName || '등기 대상',
-      unit_name: parsed.unitName || null,
-      area_text: parsed.areaText || null,
-      structure: parsed.structure || null,
-    }, { onConflict: 'id', ignoreDuplicates: true });
-    if (propertyError) throw new Error('property save failed');
 
     const storagePath = `${user.id}/${randomUUID()}.pdf`;
     const { error: uploadError } = await admin.storage.from('registry-originals').upload(storagePath, uploadBuffer, {

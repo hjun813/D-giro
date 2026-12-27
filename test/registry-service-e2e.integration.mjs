@@ -55,6 +55,12 @@ test('actual Next service + isolated SQL: authorized sharing and reading, busine
       await page.getByRole('navigation',{name:'주요 메뉴'}).waitFor();
       return page;
     };
+    // Existing production-style PNU alias: uploading must preserve the legacy identity.
+    const legacyId = 'legacy-pnu-fixture';
+    await gateway.db.query(
+      'insert into public.properties(id,registry_unique_no,location_name,address,property_type,building_name) values($1,$2,$3,$4,$5,$6)',
+      [legacyId,uid(1), 'fixture', '테스트특별시 모의동 99', '집합건물', '모의아파트'],
+    );
     const publisher=await pageFor(people.publisher);
     await publisher.getByRole('button',{name:'등기 공유하기',exact:true}).first().click();
     await publisher.getByRole('checkbox',{name:/이 파일을 제출할 권한/}).check();
@@ -68,6 +74,7 @@ test('actual Next service + isolated SQL: authorized sharing and reading, busine
     const publication=await publishedResponse;
     const published=await publication.json();
     assert.equal(publication.status(),201,JSON.stringify(published));
+    assert.equal(published.propertyId,legacyId);
     const originals=[...gateway.originals.values()];
     assert.equal(originals.length,1);
     assert.deepEqual(originals[0],syntheticRegistryPdf());
@@ -80,7 +87,7 @@ test('actual Next service + isolated SQL: authorized sharing and reading, busine
     const searched=personal.waitForResponse(r=>new URL(r.url()).pathname==='/api/documents/search');
     await personal.getByRole('search').getByRole('button',{name:'검색',exact:true}).click();
     const result=(await (await searched).json());
-    assert.deepEqual(result.properties.map(row=>row.id),[pid(1)]);
+    assert.deepEqual(result.properties.map(row=>row.id),[legacyId]);
     await personal.getByText('모의아파트',{exact:false}).first().click();
     await personal.getByRole('button',{name:'등기 요약 열람',exact:true}).first().click();
     await personal.getByRole('region',{name:'열람한 등기 요약'}).getByText('50,000,000원').waitFor();
@@ -156,7 +163,7 @@ test('actual Next service + isolated SQL: authorized sharing and reading, busine
     throw error;
   }finally{
     await browser?.close();
-    if(proc.pid) try{process.kill(-proc.pid,'SIGTERM');}catch{}
+    if(proc.pid) try{ process.platform==='win32' ? proc.kill() : process.kill(-proc.pid,'SIGTERM'); }catch{}
     await gateway.close();
   }
 });
