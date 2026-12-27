@@ -1,0 +1,38 @@
+[
+  {
+    "result": "FIXTURE_ONLY_SUCCESS",
+    "applCsprCsList": [{
+      "syntheticCase": {
+        "registryOffice": "모의 등기소",
+        "receiptDate": "2026-12-01",
+        "receiptNo": "1",
+        "purpose": "근저당권 설정",
+        "status": "received"
+      }
+    }],
+    "paginationInfo": {
+      "currentPageNo": 1,
+      "recordCountPerPage": 1,
+      "totalRecordCount": 2,
+      "totalPageCount": 2
+    }
+  },
+  {
+    "result": "FIXTURE_ONLY_SUCCESS",
+    "applCsprCsList": [{
+      "syntheticCase": {
+        "registryOffice": "모의 등기소",
+        "receiptDate": "2026-12-01",
+        "receiptNo": "2",
+        "purpose": "가압류",
+        "status": "received"
+      }
+    }],
+    "paginationInfo": {
+      "currentPageNo": 2,
+      "recordCountPerPage": 1,
+      "totalRecordCount": 2,
+      "totalPageCount": 2
+    }
+  }
+]

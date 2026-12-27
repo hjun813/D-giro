@@ -1,0 +1,31 @@
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { test } from 'node:test';
+import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
+
+test('upgrade from main preserves legacy rows, balances and active watches without recharging', async t => {
+  const db = await PGlite.create({ extensions: { pgcrypto } });
+  t.after(() => db.close());
+  await db.exec(await readFile(new URL('./registry-test-platform.sql', import.meta.url), 'utf8'));
+  const dir = new URL('../supabase/migrations/', import.meta.url);
+  const files = (await readdir(dir)).filter(n => n.endsWith('.sql')).sort();
+  const apply = async (file: string) => db.exec(await readFile(new URL(file, dir), 'utf8'));
+  for (const file of files.filter(n => n.slice(0,4) <= '0006')) await apply(file);
+  const actor = '00000000-0000-0000-0000-000000000001';
+  const other = '00000000-0000-0000-0000-000000000002';
+  await db.query('insert into auth.users values ($1),($2)', [actor, other]);
+  await db.query("insert into public.properties(id,registry_unique_no,location_name,address,property_type,building_name) values ('legacy-pnu','9000-0000-000001','fixture','fixture','\uC9D1\uD569\uAC74\uBB3C','fixture')");
+  await db.query("insert into public.watchlists(user_id,target_id) values ($1,'legacy-pnu')", [actor]);
+  await db.query("insert into public.point_ledger(user_id,delta,reason) values ($1,100,'upload_reward'),($1,-10,'document_view'),($2,100,'welcome')", [actor,other]);
+  await db.query("insert into public.registry_documents(property_id,uploaded_by,file_sha256,status) values ('legacy-pnu',$1,'fixture','published')", [actor]);
+  for (const file of files.filter(n => n.slice(0,4) > '0006')) await apply(file);
+  assert.deepEqual((await db.query("select target_id,alert_plan from public.watchlists")).rows,[{target_id:'legacy-pnu',alert_plan:'legacy'}]);
+  assert.deepEqual((await db.query("select property_id,summary_shared_at from public.registry_documents")).rows,[{property_id:'legacy-pnu',summary_shared_at:null}]);
+  assert.deepEqual((await db.query("select user_id,sum(delta)::int as balance from public.point_ledger group by user_id order by user_id")).rows,[{user_id:actor,balance:190},{user_id:other,balance:100}]);
+  assert.deepEqual((await db.query("select target_id,property_uid from public.registry_collection_subscriptions")).rows,[{target_id:'legacy-pnu',property_uid:'9000-0000-000001'}]);
+  await db.query("select set_config('request.jwt.claim.sub',$1,false)",[actor]);
+  await db.exec('set role authenticated');
+  assert.deepEqual((await db.query("select * from public.register_watchlist_items('[{\"target_id\":\"9000-0000-000001\"}]')")).rows,[{added:0,points_charged:0}]);
+  assert.deepEqual((await db.query("select public.registry_member_balance()::int as balance")).rows,[{balance:190}]);
+});

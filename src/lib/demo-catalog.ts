@@ -30,6 +30,8 @@ export interface WatchItem {
   targetId: string;
   memo: string;
   notifyChannel: 'in_app' | 'kakao' | 'sms';
+  alertPlan?: 'legacy' | 'free' | 'paid';
+  alertPaidUntil?: string | null;
   createdAt: string;
   status: 'normal' | 'received' | 'completed' | 'failed';
   lastCheckedAt: string | null;
@@ -43,6 +45,8 @@ export interface AlertItem {
   title: string;
   kind: 'received' | 'completed';
   message: string;
+  label?: string;
+  observedAt?: string | null;
   createdAt: string;
   read: boolean;
 }

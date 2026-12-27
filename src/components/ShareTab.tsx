@@ -7,6 +7,7 @@ import {
   type RegistryDocumentItem,
   type RegistryProperty,
 } from '@/lib/demo-catalog';
+import { REGISTRY_SHARE_MODE } from '@/lib/document-sharing';
 import { POINTS_CONFIG } from '@/lib/points-config';
 import type { ParsedRegistryDocument } from '@/lib/registry-parser';
 
@@ -39,11 +40,26 @@ export default function ShareTab({
   const [queue, setQueue] = useState<UploadQueueItem[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [previewAllowed, setPreviewAllowed] = useState(false);
+  const [shareAllowed, setShareAllowed] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const lastAutoRunRef = useRef(0);
 
   const analyzeFiles = useCallback(
-    async (files: File[]): Promise<UploadQueueItem[]> => {
+    async (files: File[], demoSamples = false): Promise<UploadQueueItem[]> => {
+      if (!demoSamples && !previewAllowed) {
+        onToast('파일을 보내기 전에 권한과 개인정보를 확인해 주세요.');
+        return [];
+      }
+      if (supabaseConfigured && !isLoggedIn) {
+        onRequireLogin();
+        return [];
+      }
+      if (files.length > 200) {
+        onToast('한 번에 최대 200개까지 선택할 수 있어요.');
+        return [];
+      }
+      setShareAllowed(false);
       const pdfFiles = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
       if (pdfFiles.length === 0) {
         onToast('PDF 파일만 업로드할 수 있어요.');
@@ -70,6 +86,7 @@ export default function ShareTab({
           try {
             const form = new FormData();
             form.append('file', item.file);
+            form.append('previewScope', REGISTRY_SHARE_MODE);
             const res = await fetch('/api/documents/parse', { method: 'POST', body: form });
             const data = await res.json();
 
@@ -97,12 +114,12 @@ export default function ShareTab({
               continue;
             }
 
-            if (!parsed.registryUniqueNo && !parsed.address) {
+            if (!parsed.registryUniqueNo || !parsed.address || !parsed.issuedAt) {
               const updated: UploadQueueItem = {
                 ...item,
                 status: 'unreadable',
                 parsed,
-                message: '고유번호·주소를 찾지 못했어요.',
+                message: '고유번호·주소·발급일시를 모두 확인하지 못했어요.',
               };
               analyzedResults[index] = updated;
               setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
@@ -113,7 +130,7 @@ export default function ShareTab({
               ...item,
               status: 'ready',
               parsed,
-              message: '개인정보 안전 확인 완료 · 공유 가능',
+              message: '기본 검사를 통과했어요. 공유 범위를 확인해 주세요.',
             };
             analyzedResults[index] = updated;
             setQueue((prev) => prev.map((q) => (q.localId === item.localId ? updated : q)));
@@ -132,12 +149,13 @@ export default function ShareTab({
       await Promise.all(Array.from({ length: Math.min(concurrency, newItems.length) }, () => worker()));
       return analyzedResults;
     },
-    [onToast],
+    [isLoggedIn, onRequireLogin, onToast, previewAllowed, supabaseConfigured],
   );
 
   const publishItems = useCallback(
     async (readyItems: UploadQueueItem[]) => {
-      if (readyItems.length === 0) return;
+      if (readyItems.length === 0 || !shareAllowed) return;
+      setShareAllowed(false);
 
       if (supabaseConfigured && !isLoggedIn) {
         onRequireLogin();
@@ -164,6 +182,7 @@ export default function ShareTab({
             try {
               const form = new FormData();
               form.append('file', item.file);
+              form.append('shareScope', REGISTRY_SHARE_MODE);
               if (propertyId) form.append('propertyId', propertyId);
               const res = await fetch('/api/documents', { method: 'POST', body: form });
               const data = await res.json();
@@ -277,10 +296,10 @@ export default function ShareTab({
       }
       setSubmitting(false);
     },
-    [isLoggedIn, supabaseConfigured, onRequireLogin, onDocumentsPublished],
+    [isLoggedIn, supabaseConfigured, onRequireLogin, onDocumentsPublished, shareAllowed],
   );
 
-  /** 실제 등기부 양식 예시 PDF 10건을 병렬 fetch 후 실제 등록 파이프라인(5건 병렬)으로 즉시 등록 */
+  /** 예시 파일도 분석만 하고 별도 확인 없이 공유하지 않는다. */
   const handleRunRealSampleUpload = useCallback(async () => {
     if (supabaseConfigured && !isLoggedIn) {
       onRequireLogin();
@@ -305,25 +324,12 @@ export default function ShareTab({
         return;
       }
 
-      if (supabaseConfigured && isLoggedIn) {
-        // 서버리스 왕복을 절반으로 줄이기 위해 바로 POST /api/documents(내부에서 파싱+검증+저장)를 5건 병렬 실행
-        const directItems: UploadQueueItem[] = files.map((file, idx) => ({
-          localId: `${Date.now()}-${idx}-${file.name}`,
-          file,
-          status: 'uploading',
-          message: '파싱 및 공유 등록 중...',
-        }));
-        setQueue((prev) => [...directItems, ...prev]);
-        await publishItems(directItems);
-      } else {
-        const analyzed = await analyzeFiles(files);
-        const ready = analyzed.filter((item) => item.status === 'ready');
-        await publishItems(ready);
-      }
+      await analyzeFiles(files, true);
+      onToast('예시 파일을 분석했어요. 공유하려면 목록과 범위를 확인해 주세요.');
     } finally {
       setSubmitting(false);
     }
-  }, [supabaseConfigured, isLoggedIn, onRequireLogin, onToast, analyzeFiles, publishItems]);
+  }, [supabaseConfigured, isLoggedIn, onRequireLogin, onToast, analyzeFiles]);
 
   useEffect(() => {
     if (autoRunTestCounter > 0 && autoRunTestCounter !== lastAutoRunRef.current) {
@@ -349,14 +355,24 @@ export default function ShareTab({
     <div className="page-container">
       <section className="page-head">
         <div>
-          <h1>등기 PDF 공유하기</h1>
+          <h1>등기 요약 공유하기</h1>
           <p>
-            1건부터 200건까지 한 번에 드래그해서 올리세요. 고유번호와 발급일을 자동 인식하고 최신 등기 공유 시 건당{' '}
+            개인·법인 모두 PDF를 최대 200건씩 선택하고, 확인한 등기 요약을 한 번에 공유할 수 있어요. 최신 등기 요약 공유 시 건당{' '}
             <strong>+{POINTS_CONFIG.uploadReward}{POINTS_CONFIG.unit}</strong>가 적립됩니다.
           </p>
         </div>
       </section>
 
+      <section className="card-panel queue-panel" aria-label="파일 분석 전 확인">
+        <p>다른 회원에게는 부동산 정보·발급일과 권리관계 요약만 보여요. PDF 원본은 업로더 계정만 열 수 있어요.</p>
+        <label>
+          <input type="checkbox" checked={previewAllowed} onChange={(event) => {
+            setPreviewAllowed(event.target.checked);
+            if (!event.target.checked) setShareAllowed(false);
+          }} />
+          이 파일을 제출할 권한이 있고 주민등록번호 등 불필요한 개인정보를 가렸어요. 분석을 위해 파일을 서버로 보내는 것에 동의해요.
+        </label>
+      </section>
       <div
         className={`dropzone ${dragOver ? 'is-dragover' : ''}`}
         onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
@@ -367,10 +383,10 @@ export default function ShareTab({
           const files = Array.from(e.dataTransfer.files || []);
           if (files.length > 0) void analyzeFiles(files);
         }}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => previewAllowed ? inputRef.current?.click() : onToast('먼저 제출 권한을 확인해 주세요.')}
         role="button"
         tabIndex={0}
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click(); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (previewAllowed) inputRef.current?.click(); else onToast('먼저 제출 권한을 확인해 주세요.'); } }}
       >
         <input
           ref={inputRef}
@@ -393,7 +409,7 @@ export default function ShareTab({
         </div>
         <h2>등기부등본 PDF 파일을 여기에 끌어다 놓으세요</h2>
         <p>여러 파일을 한꺼번에 선택할 수 있어요 (인터넷등기소 전자발급 PDF · 파일당 5MB 이하)</p>
-        <span className="dropzone-safety">주민등록번호 13자리가 노출된 파일은 자동으로 업로드가 차단됩니다</span>
+        <span className="dropzone-safety">주민등록번호 노출 여부를 먼저 검사하지만, 개인정보 가림을 자동으로 보장하지는 않아요.</span>
       </div>
 
       {queue.length > 0 && (
@@ -413,21 +429,26 @@ export default function ShareTab({
             </div>
           )}
 
+          <label>
+            <input type="checkbox" checked={shareAllowed} disabled={readyCount === 0 || inProgressCount > 0 || submitting}
+              onChange={(event) => setShareAllowed(event.target.checked)} />
+            아래 목록의 준비된 문서를 검토했고, 이 등기 요약을 다른 회원에게 공유할 권한이 있어요.
+          </label>
           <div className="queue-header">
             <div className="queue-stats">
               <span>전체 <strong>{queue.length}</strong>건</span>
-              <span className="text-primary-accent">공유 가능 <strong>{readyCount}</strong>건</span>
+              <span className="text-primary-accent">검토 대기 <strong>{readyCount}</strong>건</span>
               {publishedCount > 0 && <span className="text-success">완료 <strong>{publishedCount}</strong>건</span>}
               {blockedCount > 0 && <span className="text-danger">제외 <strong>{blockedCount}</strong>건</span>}
             </div>
             <div className="queue-actions">
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setQueue([])} disabled={submitting}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setQueue([]); setShareAllowed(false); }} disabled={submitting}>
                 목록 비우기
               </button>
               <button
                 type="button"
                 className="btn btn-primary"
-                disabled={readyCount === 0 || submitting}
+                disabled={!shareAllowed || readyCount === 0 || inProgressCount > 0 || submitting}
                 onClick={handlePublishAll}
               >
                 {submitting
@@ -452,7 +473,15 @@ export default function ShareTab({
               <tbody>
                 {queue.map((item) => (
                   <tr key={item.localId}>
-                    <td className="cell-strong">{item.file.name}</td>
+                    <td className="cell-strong">
+                      {item.file.name}
+                      {item.status === 'ready' && !submitting && (
+                        <button type="button" className="btn btn-ghost btn-sm" aria-label={item.file.name + ' 공유 목록에서 제외'}
+                          onClick={() => { setQueue((current) => current.filter((row) => row.localId !== item.localId)); setShareAllowed(false); }}>
+                          제외
+                        </button>
+                      )}
+                    </td>
                     <td>
                       <div>{item.parsed?.buildingName || item.parsed?.address || '-'} {item.parsed?.unitName || ''}</div>
                       {item.parsed?.registryUniqueNo && (
@@ -464,7 +493,7 @@ export default function ShareTab({
                       {item.parsed?.mortgageAmount ? (
                         <small className="cell-sub">채권최고액 {(item.parsed.mortgageAmount / 10000).toLocaleString('ko-KR')}만원</small>
                       ) : item.parsed ? (
-                        <small className="cell-sub">근저당 없음</small>
+                        <small className="cell-sub">추출된 채권최고액 없음</small>
                       ) : null}
                     </td>
                     <td>{item.parsed?.issuedAt ? formatKstDateTime(item.parsed.issuedAt) : '-'}</td>

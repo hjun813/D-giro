@@ -1,0 +1,11 @@
+{
+  "result": "FAIL",
+  "msg_cd": "pr10.message.info.biz.sprt.0204",
+  "applCsprCsList": [],
+  "paginationInfo": {
+    "currentPageNo": 1,
+    "recordCountPerPage": 10,
+    "totalRecordCount": 0,
+    "totalPageCount": 1
+  }
+}

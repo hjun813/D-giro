@@ -23,3 +23,4 @@ export function createMonitorProvider(
 }
 
 export { MockMonitorProvider } from './mock-provider.ts';
+export { IrosRegistryCollector, type IrosCaseContract, type IrosTransport } from './iros-provider.ts';

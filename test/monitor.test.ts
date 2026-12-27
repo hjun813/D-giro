@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { newWatchTargets, watchTargetId } from '../src/lib/monitor/watch-target.ts';
+import { readIrosFixtures } from './fixtures/iros/support.ts';
 import { parseManualCheckTime, parseManualRegistryResult, projectManualRegistryResult } from '../src/lib/monitor/manual-check.ts';
 import {
   createMonitorProvider,
@@ -14,6 +16,45 @@ import {
 
 const UID_A = '1145-1996-123456';
 const UID_B = '1145-1996-654321';
+
+test('관심 일괄 등록은 고유번호를 정규화하고 중복을 제외하며 잘못된 행은 저장 전에 거부한다', () => {
+  assert.equal(watchTargetId('주소11451996123456'), null);
+  assert.equal(watchTargetId('iros:1145 1996 123456'), 'iros:' + UID_A);
+  assert.deepEqual(newWatchTargets([
+    { targetId: '11451996123456', memo: '기존' },
+    { targetId: UID_B, memo: '첫 메모' },
+    { targetId: 'iros:11451996654321', memo: '중복' },
+  ], [{ targetId: 'iros:' + UID_A }]), [{ targetId: 'iros:' + UID_B, memo: '첫 메모' }]);
+  assert.equal(newWatchTargets([{ targetId: UID_A }, { targetId: 'iros:주소' }], []), null);
+  assert.equal(newWatchTargets(Array(501).fill({ targetId: UID_A }), []), null);
+});
+
+test('관리자 등록은 검증된 0건 JSON만 승인하며 모순된 표와 미확인 JSON은 실패로 처리한다', async () => {
+  const { empty, pages } = await readIrosFixtures();
+  const parse = (value: unknown) => parseManualRegistryResult(UID_A,
+    typeof value === 'string' ? value : JSON.stringify(value), '2026-11-27T03:00:00Z');
+  assert.equal(parse(empty)?.status, 'ok');
+  const row = '2026-11-27 | 101 | 가압류 | 처리중';
+  for (const bad of [
+    { ...empty, msg_cd: 'unexpected', message: '해당 등기신청사건이 존재하지 않습니다.' },
+    { ...empty, paginationInfo: { ...empty.paginationInfo, totalPageCount: 2 } },
+    { ...empty, result: 'SUCCESS' }, pages[0], JSON.stringify(empty).slice(0, -1),
+    row + '\n해당 등기신청사건이 존재하지 않습니다.', row + '\n' + row,
+    row + '\n2026-11-27 | 불명 | 소유권이전 | 접수',
+  ]) assert.equal(parse(bad)?.status, 'failed');
+});
+
+test('기준선 이후 처리중·보정 상태로 처음 발견한 사건도 한 번 알리고 각하·취하는 접수로 알리지 않는다', () => {
+  const time = '2026-11-27T03:00:00Z';
+  for (const status of ['처리중', '보정', '각하', '취하']) {
+    const result = parseManualRegistryResult(UID_A, '2026-11-27 | 101 | 가압류 | ' + status, time);
+    assert.equal(result?.status, 'ok');
+    assert.equal(projectManualRegistryResult(result, {}, null).events.length, 0);
+    const first = projectManualRegistryResult(result, {}, time);
+    assert.deepEqual(first.events.map(e => e.kind), ['처리중', '보정'].includes(status) ? ['received'] : []);
+    assert.equal(projectManualRegistryResult(result, first.knownApplications, time).events.length, 0);
+  }
+});
 
 test('14자리 부동산 고유번호를 정규화하고 잘못된 입력을 거른다', () => {
   assert.equal(normalizePropertyUid('11451996123456'), UID_A);

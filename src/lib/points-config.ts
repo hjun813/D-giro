@@ -3,7 +3,7 @@
  *
  * - PDF 조회: 하루 10회 무료, 이후 건당 10P 차감
  * - 등기 공유(등록): 최신 등기에 한해 +100P 적립 (이전 시점 등기는 이력만 등록, 0P)
- * - 관심 등록 / 변동 알림: 단건(1건) 무료, 2건째부터 추가 건당 월 30P 차감
+ * - 관심 등록 / 변동 알림: 단건(1건) 무료, 2건째부터 등록 시 건당 30P 차감
  */
 export const POINTS_CONFIG = {
   /** true이면 잔액 부족 시 열람/구독을 실제로 차단, false이면 UI 흐름 확인용으로 경고만 표시 */
@@ -18,7 +18,7 @@ export const POINTS_CONFIG = {
   viewCost: 10,
   /** 관심 부동산(변동 알림) 무료 등록 가능 건수 */
   freeWatchlistCount: 1,
-  /** 무료 건수 초과 시 추가 1건당 월 차감 포인트 */
+  /** 무료 건수 초과 시 추가 1건 등록 시 차감하는 포인트 */
   monitorCost: 30,
   /** 포인트 표기 단위 */
   unit: 'P',
@@ -84,7 +84,7 @@ export function isNewerRegistryDocument(
 
 /**
  * 관심 등록(변동 알림) 신규 추가 시 과금 계산:
- * 단건(freeWatchlistCount=1) 무료, 초과 건수마다 월 monitorCost(30P) 차감
+ * 단건(freeWatchlistCount=1) 무료, 추가 등록 건마다 monitorCost(30P) 차감
  */
 export function calculateWatchlistCharge(existingCount: number, newlyAddedCount: number): {
   freeCount: number;
